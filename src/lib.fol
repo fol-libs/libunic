@@ -1,5 +1,29 @@
 // Top-level libunic library facade.
 
 use std: pkg = {"std"};
+use[exp] scalar: loc = {"scalar"};
+use[exp] tables: loc = {"tables"};
+use[exp] utf8: loc = {"utf8"};
+use[exp] utf16: loc = {"utf16"};
+use[exp] utf32: loc = {"utf32"};
 
 con[exp] VERSION: str = "0.1.0";
+con[exp] UNICODE_VERSION: str = "16.0.0";
+con[exp] MAX_SCALAR: u32 = scalar::MAX_SCALAR;
+con[exp] REPLACEMENT_CHAR: u32 = scalar::REPLACEMENT_CHAR;
+
+fun[exp] is_valid_scalar(cp: u32): bol = {
+    return scalar::is_valid_scalar(cp);
+};
+
+fun[exp] is_surrogate(cp: u32): bol = {
+    return scalar::is_surrogate(cp);
+};
+
+fun[exp] utf8_len(cp: u32): int = {
+    return scalar::utf8_len(cp);
+};
+
+fun[exp] utf16_len(cp: u32): int = {
+    return scalar::utf16_len(cp);
+};

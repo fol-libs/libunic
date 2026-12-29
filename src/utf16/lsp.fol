@@ -1,0 +1,63 @@
+// LSP 3.17 UTF-8 <-> UTF-16 code-unit offset conversion.
+
+// Count UTF-16 code units across UTF-8 bytes in [start, end_ex).
+fun[exp] utf16_len_of_bytes(bytes[bor]: vec[u8], start: int, end_ex: int): int = {
+    var n: int = .len(bytes);
+    var[mut] s: int = start;
+    var[mut] e: int = end_ex;
+    if (s < 0) { s = 0; };
+    if (s > n) { s = n; };
+    if (e < s) { e = s; };
+    if (e > n) { e = n; };
+    var[mut] pos: int = s;
+    var[mut] units: int = 0;
+    while (pos < e) {
+        var b0: int = .widen(bytes[pos]);
+        if (b0 < 128) {
+            units = units + 1;
+            pos = pos + 1;
+        } else {
+            var step: utf8::Utf8Step = utf8::decode_at(bytes, pos);
+            var step_len: int = step.len;
+            if (step_len <= 0) {
+                units = units + 1;
+                pos = pos + 1;
+            } else {
+                if (pos + step_len > e) { break; };
+                units = units + scalar::utf16_len(step.cp);
+                pos = pos + step_len;
+            };
+        };
+    };
+    return units;
+};
+
+// Convert a UTF-8 byte offset on a line into a UTF-16 code-unit column.
+fun[exp] utf8_offset_to_utf16(line_bytes[bor]: vec[u8], byte_offset: int): int = {
+    if (byte_offset <= 0) { return 0; };
+    return utf16_len_of_bytes(line_bytes, 0, byte_offset);
+};
+
+// Convert a UTF-16 code-unit column into a UTF-8 byte offset, clamping mid-surrogate columns to the scalar start.
+fun[exp] utf16_offset_to_utf8(line_bytes[bor]: vec[u8], utf16_col: int): int = {
+    if (utf16_col <= 0) { return 0; };
+    var n: int = .len(line_bytes);
+    var[mut] pos: int = 0;
+    var[mut] units: int = 0;
+    while (pos < n and units < utf16_col) {
+        var b0: int = .widen(line_bytes[pos]);
+        if (b0 < 128) {
+            units = units + 1;
+            pos = pos + 1;
+        } else {
+            var step: utf8::Utf8Step = utf8::decode_at(line_bytes, pos);
+            var u_len: int = scalar::utf16_len(step.cp);
+            if (units + u_len > utf16_col) {
+                return pos;
+            };
+            units = units + u_len;
+            if (step.len <= 0) { pos = pos + 1; } else { pos = pos + step.len; };
+        };
+    };
+    return pos;
+};

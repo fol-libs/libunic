@@ -1,0 +1,460 @@
+// Strict RFC 3629 UTF-8 decoder, streaming scanner, validator, and stepping primitives.
+
+use std: pkg = {"std"};
+use scalar: loc = {"../scalar"};
+
+typ[exp] ScanKind: ent = {
+    con Whole;
+    con Partial;
+    con Malformed;
+};
+
+typ[exp] Utf8Scan: rec = {
+    kind: ScanKind,
+    cp: u32,
+    len: int,
+};
+
+typ[exp] Utf8Step: rec = {
+    cp: u32,
+    len: int,
+    valid: bol,
+};
+
+fun is_cont(b: int): bol = {
+    return b >= 128 and b <= 191;
+};
+
+fun second_byte_ok(b0: int, b1: int): bol = {
+    if (b0 == 224) { return b1 >= 160 and b1 <= 191; };
+    if (b0 == 237) { return b1 >= 128 and b1 <= 159; };
+    if (b0 == 240) { return b1 >= 144 and b1 <= 191; };
+    if (b0 == 244) { return b1 >= 128 and b1 <= 143; };
+    return is_cont(b1);
+};
+
+// Streaming UTF-8 scan within [pos, end_ex) distinguishing Whole, Partial, and Malformed.
+fun[exp] scan_range(bytes[bor]: vec[u8], pos: int, end_ex: int): Utf8Scan = {
+    var n: int = .len(bytes);
+    var[mut] lim: int = end_ex;
+    if (lim > n) { lim = n; };
+    if (pos < 0 or pos >= lim) {
+        return { kind = ScanKind::Partial, cp = scalar::REPLACEMENT_CHAR, len = 0 };
+    };
+    var b0: int = .widen(bytes[pos]);
+    if (b0 < 128) {
+        return { kind = ScanKind::Whole, cp = scalar::to_u32(b0), len = 1 };
+    };
+    if (b0 >= 194 and b0 <= 223) {
+        if (pos + 1 >= lim) {
+            return { kind = ScanKind::Partial, cp = scalar::REPLACEMENT_CHAR, len = 0 };
+        };
+        var b1: int = .widen(bytes[pos + 1]);
+        if (not is_cont(b1)) {
+            return { kind = ScanKind::Malformed, cp = scalar::REPLACEMENT_CHAR, len = 1 };
+        };
+        var cp2: int = .bit_or(.shl(.bit_and(b0, 31), 6), .bit_and(b1, 63));
+        return { kind = ScanKind::Whole, cp = scalar::to_u32(cp2), len = 2 };
+    };
+    if (b0 >= 224 and b0 <= 239) {
+        if (pos + 1 >= lim) {
+            return { kind = ScanKind::Partial, cp = scalar::REPLACEMENT_CHAR, len = 0 };
+        };
+        var b1: int = .widen(bytes[pos + 1]);
+        if (not second_byte_ok(b0, b1)) {
+            return { kind = ScanKind::Malformed, cp = scalar::REPLACEMENT_CHAR, len = 1 };
+        };
+        if (pos + 2 >= lim) {
+            return { kind = ScanKind::Partial, cp = scalar::REPLACEMENT_CHAR, len = 0 };
+        };
+        var b2: int = .widen(bytes[pos + 2]);
+        if (not is_cont(b2)) {
+            return { kind = ScanKind::Malformed, cp = scalar::REPLACEMENT_CHAR, len = 2 };
+        };
+        var cp3: int = .bit_or(
+            .shl(.bit_and(b0, 15), 12),
+            .bit_or(.shl(.bit_and(b1, 63), 6), .bit_and(b2, 63))
+        );
+        return { kind = ScanKind::Whole, cp = scalar::to_u32(cp3), len = 3 };
+    };
+    if (b0 >= 240 and b0 <= 244) {
+        if (pos + 1 >= lim) {
+            return { kind = ScanKind::Partial, cp = scalar::REPLACEMENT_CHAR, len = 0 };
+        };
+        var b1: int = .widen(bytes[pos + 1]);
+        if (not second_byte_ok(b0, b1)) {
+            return { kind = ScanKind::Malformed, cp = scalar::REPLACEMENT_CHAR, len = 1 };
+        };
+        if (pos + 2 >= lim) {
+            return { kind = ScanKind::Partial, cp = scalar::REPLACEMENT_CHAR, len = 0 };
+        };
+        var b2: int = .widen(bytes[pos + 2]);
+        if (not is_cont(b2)) {
+            return { kind = ScanKind::Malformed, cp = scalar::REPLACEMENT_CHAR, len = 2 };
+        };
+        if (pos + 3 >= lim) {
+            return { kind = ScanKind::Partial, cp = scalar::REPLACEMENT_CHAR, len = 0 };
+        };
+        var b3: int = .widen(bytes[pos + 3]);
+        if (not is_cont(b3)) {
+            return { kind = ScanKind::Malformed, cp = scalar::REPLACEMENT_CHAR, len = 3 };
+        };
+        var cp4: int = .bit_or(
+            .shl(.bit_and(b0, 7), 18),
+            .bit_or(
+                .shl(.bit_and(b1, 63), 12),
+                .bit_or(.shl(.bit_and(b2, 63), 6), .bit_and(b3, 63))
+            )
+        );
+        return { kind = ScanKind::Whole, cp = scalar::to_u32(cp4), len = 4 };
+    };
+    return { kind = ScanKind::Malformed, cp = scalar::REPLACEMENT_CHAR, len = 1 };
+};
+
+fun[exp] scan_at(bytes[bor]: vec[u8], pos: int): Utf8Scan = {
+    return scan_range(bytes, pos, .len(bytes));
+};
+
+// Decode one UTF-8 scalar using WHATWG maximal-subpart replacement length on invalid bytes.
+fun[exp] decode_at(bytes[bor]: vec[u8], pos: int): Utf8Step = {
+    var n: int = .len(bytes);
+    if (pos < 0 or pos >= n) {
+        return { cp = scalar::REPLACEMENT_CHAR, len = 0, valid = false };
+    };
+    var b0: int = .widen(bytes[pos]);
+    if (b0 < 128) {
+        return { cp = scalar::to_u32(b0), len = 1, valid = true };
+    };
+    if (b0 >= 194 and b0 <= 223) {
+        if (pos + 1 >= n) {
+            return { cp = scalar::REPLACEMENT_CHAR, len = 1, valid = false };
+        };
+        var b1: int = .widen(bytes[pos + 1]);
+        if (not is_cont(b1)) {
+            return { cp = scalar::REPLACEMENT_CHAR, len = 1, valid = false };
+        };
+        var cp2: int = .bit_or(.shl(.bit_and(b0, 31), 6), .bit_and(b1, 63));
+        return { cp = scalar::to_u32(cp2), len = 2, valid = true };
+    };
+    if (b0 >= 224 and b0 <= 239) {
+        if (pos + 1 >= n) {
+            return { cp = scalar::REPLACEMENT_CHAR, len = 1, valid = false };
+        };
+        var b1: int = .widen(bytes[pos + 1]);
+        if (not second_byte_ok(b0, b1)) {
+            return { cp = scalar::REPLACEMENT_CHAR, len = 1, valid = false };
+        };
+        if (pos + 2 >= n) {
+            return { cp = scalar::REPLACEMENT_CHAR, len = 2, valid = false };
+        };
+        var b2: int = .widen(bytes[pos + 2]);
+        if (not is_cont(b2)) {
+            return { cp = scalar::REPLACEMENT_CHAR, len = 2, valid = false };
+        };
+        var cp3: int = .bit_or(
+            .shl(.bit_and(b0, 15), 12),
+            .bit_or(.shl(.bit_and(b1, 63), 6), .bit_and(b2, 63))
+        );
+        return { cp = scalar::to_u32(cp3), len = 3, valid = true };
+    };
+    if (b0 >= 240 and b0 <= 244) {
+        if (pos + 1 >= n) {
+            return { cp = scalar::REPLACEMENT_CHAR, len = 1, valid = false };
+        };
+        var b1: int = .widen(bytes[pos + 1]);
+        if (not second_byte_ok(b0, b1)) {
+            return { cp = scalar::REPLACEMENT_CHAR, len = 1, valid = false };
+        };
+        if (pos + 2 >= n) {
+            return { cp = scalar::REPLACEMENT_CHAR, len = 2, valid = false };
+        };
+        var b2: int = .widen(bytes[pos + 2]);
+        if (not is_cont(b2)) {
+            return { cp = scalar::REPLACEMENT_CHAR, len = 2, valid = false };
+        };
+        if (pos + 3 >= n) {
+            return { cp = scalar::REPLACEMENT_CHAR, len = 3, valid = false };
+        };
+        var b3: int = .widen(bytes[pos + 3]);
+        if (not is_cont(b3)) {
+            return { cp = scalar::REPLACEMENT_CHAR, len = 3, valid = false };
+        };
+        var cp4: int = .bit_or(
+            .shl(.bit_and(b0, 7), 18),
+            .bit_or(
+                .shl(.bit_and(b1, 63), 12),
+                .bit_or(.shl(.bit_and(b2, 63), 6), .bit_and(b3, 63))
+            )
+        );
+        return { cp = scalar::to_u32(cp4), len = 4, valid = true };
+    };
+    return { cp = scalar::REPLACEMENT_CHAR, len = 1, valid = false };
+};
+
+// Strict RFC 3629 single-scalar decoder returning typed UtfError diagnostics.
+fun[exp] decode_at_strict(bytes[bor]: vec[u8], pos: int): Utf8Step / scalar::UtfError = {
+    var n: int = .len(bytes);
+    if (pos < 0 or pos >= n) {
+        report scalar::utf_error(scalar::UtfErrorKind::UnexpectedEof, pos, 0);
+    };
+    var b0: int = .widen(bytes[pos]);
+    if (b0 < 128) {
+        return { cp = scalar::to_u32(b0), len = 1, valid = true };
+    };
+    if (b0 == 192 or b0 == 193) {
+        report scalar::utf_error(scalar::UtfErrorKind::OverlongSequence, pos, 1);
+    };
+    if (b0 >= 245) {
+        report scalar::utf_error(scalar::UtfErrorKind::OutOfRange, pos, 1);
+    };
+    if (b0 < 194) {
+        report scalar::utf_error(scalar::UtfErrorKind::InvalidLeadByte, pos, 1);
+    };
+    if (b0 <= 223) {
+        if (pos + 1 >= n) {
+            report scalar::utf_error(scalar::UtfErrorKind::UnexpectedEof, pos, 1);
+        };
+        var b1: int = .widen(bytes[pos + 1]);
+        if (not is_cont(b1)) {
+            report scalar::utf_error(scalar::UtfErrorKind::InvalidContinuation, pos, 1);
+        };
+        var cp2: int = .bit_or(.shl(.bit_and(b0, 31), 6), .bit_and(b1, 63));
+        return { cp = scalar::to_u32(cp2), len = 2, valid = true };
+    };
+    if (b0 <= 239) {
+        if (pos + 1 >= n) {
+            report scalar::utf_error(scalar::UtfErrorKind::UnexpectedEof, pos, 1);
+        };
+        var b1: int = .widen(bytes[pos + 1]);
+        if (b0 == 224 and b1 >= 128 and b1 <= 159) {
+            report scalar::utf_error(scalar::UtfErrorKind::OverlongSequence, pos, 1);
+        };
+        if (b0 == 237 and b1 >= 160 and b1 <= 191) {
+            report scalar::utf_error(scalar::UtfErrorKind::SurrogateCodepoint, pos, 1);
+        };
+        if (not is_cont(b1)) {
+            report scalar::utf_error(scalar::UtfErrorKind::InvalidContinuation, pos, 1);
+        };
+        if (pos + 2 >= n) {
+            report scalar::utf_error(scalar::UtfErrorKind::UnexpectedEof, pos, 2);
+        };
+        var b2: int = .widen(bytes[pos + 2]);
+        if (not is_cont(b2)) {
+            report scalar::utf_error(scalar::UtfErrorKind::InvalidContinuation, pos, 2);
+        };
+        var cp3: int = .bit_or(
+            .shl(.bit_and(b0, 15), 12),
+            .bit_or(.shl(.bit_and(b1, 63), 6), .bit_and(b2, 63))
+        );
+        return { cp = scalar::to_u32(cp3), len = 3, valid = true };
+    };
+    if (pos + 1 >= n) {
+        report scalar::utf_error(scalar::UtfErrorKind::UnexpectedEof, pos, 1);
+    };
+    var b1: int = .widen(bytes[pos + 1]);
+    if (b0 == 240 and b1 >= 128 and b1 <= 143) {
+        report scalar::utf_error(scalar::UtfErrorKind::OverlongSequence, pos, 1);
+    };
+    if (b0 == 244 and b1 >= 144 and b1 <= 191) {
+        report scalar::utf_error(scalar::UtfErrorKind::OutOfRange, pos, 1);
+    };
+    if (not is_cont(b1)) {
+        report scalar::utf_error(scalar::UtfErrorKind::InvalidContinuation, pos, 1);
+    };
+    if (pos + 2 >= n) {
+        report scalar::utf_error(scalar::UtfErrorKind::UnexpectedEof, pos, 2);
+    };
+    var b2: int = .widen(bytes[pos + 2]);
+    if (not is_cont(b2)) {
+        report scalar::utf_error(scalar::UtfErrorKind::InvalidContinuation, pos, 2);
+    };
+    if (pos + 3 >= n) {
+        report scalar::utf_error(scalar::UtfErrorKind::UnexpectedEof, pos, 3);
+    };
+    var b3: int = .widen(bytes[pos + 3]);
+    if (not is_cont(b3)) {
+        report scalar::utf_error(scalar::UtfErrorKind::InvalidContinuation, pos, 3);
+    };
+    var cp4: int = .bit_or(
+        .shl(.bit_and(b0, 7), 18),
+        .bit_or(
+            .shl(.bit_and(b1, 63), 12),
+            .bit_or(.shl(.bit_and(b2, 63), 6), .bit_and(b3, 63))
+        )
+    );
+    return { cp = scalar::to_u32(cp4), len = 4, valid = true };
+};
+
+// Decode the UTF-8 scalar ending immediately before `pos`.
+fun[exp] decode_prev(bytes[bor]: vec[u8], pos: int): Utf8Step = {
+    var n: int = .len(bytes);
+    if (pos <= 0 or pos > n) {
+        return { cp = scalar::REPLACEMENT_CHAR, len = 0, valid = false };
+    };
+    var p1: int = pos - 1;
+    var last: int = .widen(bytes[p1]);
+    if (last < 128) {
+        return { cp = scalar::to_u32(last), len = 1, valid = true };
+    };
+    var[mut] start: int = p1;
+    var[mut] steps: int = 0;
+    while (start > 0 and steps < 3 and is_cont(.widen(bytes[start]))) {
+        start = start - 1;
+        steps = steps + 1;
+    };
+    var decoded: Utf8Step = decode_at(bytes, start);
+    if (decoded.valid and start + decoded.len == pos) {
+        return decoded;
+    };
+    return { cp = scalar::REPLACEMENT_CHAR, len = 1, valid = false };
+};
+
+fun[exp] next_pos(bytes[bor]: vec[u8], pos: int): int = {
+    var n: int = .len(bytes);
+    if (pos >= n) { return n; };
+    if (pos < 0) { return 0; };
+    var step: Utf8Step = decode_at(bytes, pos);
+    if (step.len <= 0) { return pos + 1; };
+    return pos + step.len;
+};
+
+fun[exp] prev_pos(bytes[bor]: vec[u8], pos: int): int = {
+    if (pos <= 0) { return 0; };
+    var n: int = .len(bytes);
+    if (pos > n) { return n; };
+    var step: Utf8Step = decode_prev(bytes, pos);
+    if (step.len <= 0) { return pos - 1; };
+    return pos - step.len;
+};
+
+fun[exp] is_char_boundary(bytes[bor]: vec[u8], pos: int): bol = {
+    var n: int = .len(bytes);
+    if (pos < 0 or pos > n) { return false; };
+    if (pos == 0 or pos == n) { return true; };
+    return not is_cont(.widen(bytes[pos]));
+};
+
+fun[exp] validate(bytes[bor]: vec[u8]): bol / scalar::UtfError = {
+    var n: int = .len(bytes);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var b0: int = .widen(bytes[pos]);
+        if (b0 < 128) {
+            pos = pos + 1;
+        } else {
+            var step: Utf8Step = decode_at_strict(bytes, pos) || report;
+            pos = pos + step.len;
+        };
+    };
+    return true;
+};
+
+fun[exp] is_valid(bytes[bor]: vec[u8]): bol = {
+    var n: int = .len(bytes);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var b0: int = .widen(bytes[pos]);
+        if (b0 < 128) {
+            pos = pos + 1;
+        } else {
+            var step: Utf8Step = decode_at(bytes, pos);
+            if (not step.valid) { return false; };
+            pos = pos + step.len;
+        };
+    };
+    return true;
+};
+
+fun[exp] char_count(bytes[bor]: vec[u8]): int = {
+    var n: int = .len(bytes);
+    var[mut] pos: int = 0;
+    var[mut] count: int = 0;
+    while (pos < n) {
+        var b0: int = .widen(bytes[pos]);
+        if (b0 < 128) {
+            pos = pos + 1;
+        } else {
+            var step: Utf8Step = decode_at(bytes, pos);
+            if (step.len <= 0) { pos = pos + 1; } else { pos = pos + step.len; };
+        };
+        count = count + 1;
+    };
+    return count;
+};
+
+fun[exp] decode_strict(bytes[bor]: vec[u8]): vec[u32] / scalar::UtfError = {
+    var n: int = .len(bytes);
+    var[mut] out: vec[u32] = {};
+    out.reserve(n);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var b0: int = .widen(bytes[pos]);
+        if (b0 < 128) {
+            out.push(scalar::to_u32(b0));
+            pos = pos + 1;
+        } else {
+            var step: Utf8Step = decode_at_strict(bytes, pos) || report;
+            out.push(step.cp);
+            pos = pos + step.len;
+        };
+    };
+    return out;
+};
+
+fun[exp] decode_lossy(bytes[bor]: vec[u8]): vec[u32] = {
+    var n: int = .len(bytes);
+    var[mut] out: vec[u32] = {};
+    out.reserve(n);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var b0: int = .widen(bytes[pos]);
+        if (b0 < 128) {
+            out.push(scalar::to_u32(b0));
+            pos = pos + 1;
+        } else {
+            var step: Utf8Step = decode_at(bytes, pos);
+            out.push(step.cp);
+            if (step.len <= 0) { pos = pos + 1; } else { pos = pos + step.len; };
+        };
+    };
+    return out;
+};
+
+fun[exp] decode_str(text: str): vec[u32] = {
+    var raw: vec[u8] = .str_bytes(text);
+    return decode_lossy([bor]raw);
+};
+
+fun[exp] to_valid_str_lossy(bytes[bor]: vec[u8]): str = {
+    if (is_valid(bytes)) {
+        var copy: vec[u8] = slice_bytes(bytes, 0, .len(bytes));
+        return .str_from_bytes(copy);
+    };
+    var n: int = .len(bytes);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n + 16);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var b0: int = .widen(bytes[pos]);
+        if (b0 < 128) {
+            out.push(bytes[pos]);
+            pos = pos + 1;
+        } else {
+            var step: Utf8Step = decode_at(bytes, pos);
+            if (step.valid) {
+                var[mut] i: int = 0;
+                while (i < step.len) {
+                    out.push(bytes[pos + i]);
+                    i = i + 1;
+                };
+                pos = pos + step.len;
+            } else {
+                out.push(239);
+                out.push(191);
+                out.push(189);
+                if (step.len <= 0) { pos = pos + 1; } else { pos = pos + step.len; };
+            };
+        };
+    };
+    return .str_from_bytes(out);
+};

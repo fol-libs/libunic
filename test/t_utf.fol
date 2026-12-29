@@ -1,0 +1,429 @@
+// UTF-8, UTF-16, UTF-32, BOM, LSP offset, and scalar invariant tests.
+
+pro fail_if(label: str, ok: bol): int = {
+    if (ok) {
+        return 0;
+    };
+    std::io::echo_str("FAIL " + label);
+    return 1;
+};
+
+fun is_err_kind(err: libunic::scalar::UtfError, want: libunic::scalar::UtfErrorKind): bol = {
+    when(err.kind) {
+        is(libunic::scalar::UtfErrorKind::UnexpectedEof) {
+            when(want) { is(libunic::scalar::UtfErrorKind::UnexpectedEof) { return true; } * { return false; } };
+        }
+        is(libunic::scalar::UtfErrorKind::InvalidLeadByte) {
+            when(want) { is(libunic::scalar::UtfErrorKind::InvalidLeadByte) { return true; } * { return false; } };
+        }
+        is(libunic::scalar::UtfErrorKind::InvalidContinuation) {
+            when(want) { is(libunic::scalar::UtfErrorKind::InvalidContinuation) { return true; } * { return false; } };
+        }
+        is(libunic::scalar::UtfErrorKind::OverlongSequence) {
+            when(want) { is(libunic::scalar::UtfErrorKind::OverlongSequence) { return true; } * { return false; } };
+        }
+        is(libunic::scalar::UtfErrorKind::SurrogateCodepoint) {
+            when(want) { is(libunic::scalar::UtfErrorKind::SurrogateCodepoint) { return true; } * { return false; } };
+        }
+        is(libunic::scalar::UtfErrorKind::OutOfRange) {
+            when(want) { is(libunic::scalar::UtfErrorKind::OutOfRange) { return true; } * { return false; } };
+        }
+        is(libunic::scalar::UtfErrorKind::UnpairedHighSurrogate) {
+            when(want) { is(libunic::scalar::UtfErrorKind::UnpairedHighSurrogate) { return true; } * { return false; } };
+        }
+        is(libunic::scalar::UtfErrorKind::UnpairedLowSurrogate) {
+            when(want) { is(libunic::scalar::UtfErrorKind::UnpairedLowSurrogate) { return true; } * { return false; } };
+        }
+        is(libunic::scalar::UtfErrorKind::OddByteLength) {
+            when(want) { is(libunic::scalar::UtfErrorKind::OddByteLength) { return true; } * { return false; } };
+        }
+    };
+};
+
+fun is_scan_kind(got: libunic::utf8::ScanKind, want: libunic::utf8::ScanKind): bol = {
+    when(got) {
+        is(libunic::utf8::ScanKind::Whole) {
+            when(want) { is(libunic::utf8::ScanKind::Whole) { return true; } * { return false; } };
+        }
+        is(libunic::utf8::ScanKind::Partial) {
+            when(want) { is(libunic::utf8::ScanKind::Partial) { return true; } * { return false; } };
+        }
+        is(libunic::utf8::ScanKind::Malformed) {
+            when(want) { is(libunic::utf8::ScanKind::Malformed) { return true; } * { return false; } };
+        }
+    };
+};
+
+fun is_bom_kind(got: libunic::utf32::BomKind, want: libunic::utf32::BomKind): bol = {
+    when(got) {
+        is(libunic::utf32::BomKind::None) {
+            when(want) { is(libunic::utf32::BomKind::None) { return true; } * { return false; } };
+        }
+        is(libunic::utf32::BomKind::Utf8) {
+            when(want) { is(libunic::utf32::BomKind::Utf8) { return true; } * { return false; } };
+        }
+        is(libunic::utf32::BomKind::Utf16Le) {
+            when(want) { is(libunic::utf32::BomKind::Utf16Le) { return true; } * { return false; } };
+        }
+        is(libunic::utf32::BomKind::Utf16Be) {
+            when(want) { is(libunic::utf32::BomKind::Utf16Be) { return true; } * { return false; } };
+        }
+        is(libunic::utf32::BomKind::Utf32Le) {
+            when(want) { is(libunic::utf32::BomKind::Utf32Le) { return true; } * { return false; } };
+        }
+        is(libunic::utf32::BomKind::Utf32Be) {
+            when(want) { is(libunic::utf32::BomKind::Utf32Be) { return true; } * { return false; } };
+        }
+    };
+};
+
+fun strict_err_is(bytes[bor]: vec[u8], want: libunic::scalar::UtfErrorKind): bol = {
+    var _ok: bol = libunic::utf8::validate(bytes) || on(e) {
+        return is_err_kind(e, want);
+    };
+    return false;
+};
+
+fun utf16_err_is(units[bor]: vec[u16], want: libunic::scalar::UtfErrorKind): bol = {
+    var _ok: vec[u32] = libunic::utf16::decode_strict(units) || on(e) {
+        return is_err_kind(e, want);
+    };
+    return false;
+};
+
+fun utf16_bytes_err_is(bytes[bor]: vec[u8], endian: libunic::scalar::Endian, want: libunic::scalar::UtfErrorKind): bol = {
+    var _ok: str = libunic::utf16::decode_bytes(bytes, endian) || on(e) {
+        return is_err_kind(e, want);
+    };
+    return false;
+};
+
+fun utf32_bytes_err_is(bytes[bor]: vec[u8], endian: libunic::scalar::Endian, want: libunic::scalar::UtfErrorKind): bol = {
+    var _ok: str = libunic::utf32::decode_utf32_bytes(bytes, endian) || on(e) {
+        return is_err_kind(e, want);
+    };
+    return false;
+};
+
+fun validate_scalars_err_is(cps[bor]: vec[u32], want: libunic::scalar::UtfErrorKind): bol = {
+    var _ok: bol = libunic::utf32::validate_scalars(cps) || on(e) {
+        return is_err_kind(e, want);
+    };
+    return false;
+};
+
+pro push_cp_strict_err_is(cp: u32, want: libunic::scalar::UtfErrorKind): bol = {
+    var[mut] buf: vec[u8] = {};
+    libunic::utf8::push_cp_strict([mut, bor]buf, cp) || on(e) {
+        return is_err_kind(e, want);
+    };
+    return false;
+};
+
+// Verify round-trip UTF-8 and UTF-16 encoding/decoding across all 1,112,064 Unicode scalar values.
+pro test_all_scalars(): int = {
+    var[mut] bad: int = 0;
+    var[mut] valid_count: int = 0;
+    var[mut] surr_count: int = 0;
+    var[mut] buf8: vec[u8] = {};
+    var[mut] buf16: vec[u16] = {};
+    var[mut] c: int = 0;
+    while (c <= 1114111) {
+        var cp: u32 = libunic::scalar::to_u32(c);
+        if (c >= 55296 and c <= 57343) {
+            if (not libunic::is_surrogate(cp) or libunic::is_valid_scalar(cp)) {
+                bad = bad + 1;
+            };
+            surr_count = surr_count + 1;
+        } else {
+            if (libunic::is_surrogate(cp) or not libunic::is_valid_scalar(cp)) {
+                bad = bad + 1;
+            };
+            buf8.clear();
+            libunic::utf8::push_cp([mut, bor]buf8, cp);
+            var n8: int = .len(buf8);
+            if (n8 != libunic::utf8_len(cp)) {
+                bad = bad + 1;
+            };
+            var fstep: libunic::utf8::Utf8Step = libunic::utf8::decode_at([bor]buf8, 0);
+            if (not fstep.valid or fstep.cp != cp or fstep.len != n8) {
+                bad = bad + 1;
+            };
+            var bstep: libunic::utf8::Utf8Step = libunic::utf8::decode_prev([bor]buf8, n8);
+            if (not bstep.valid or bstep.cp != cp or bstep.len != n8) {
+                bad = bad + 1;
+            };
+            buf16.clear();
+            libunic::utf16::push_cp_units([mut, bor]buf16, cp);
+            var n16: int = .len(buf16);
+            if (n16 != libunic::utf16_len(cp)) {
+                bad = bad + 1;
+            };
+            var ustep: libunic::utf16::Utf16Step = libunic::utf16::decode_unit_at([bor]buf16, 0);
+            if (not ustep.valid or ustep.cp != cp or ustep.units != n16) {
+                bad = bad + 1;
+            };
+            valid_count = valid_count + 1;
+        };
+        c = c + 1;
+    };
+    bad = bad + fail_if("all_scalars valid count == 1112064", valid_count == 1112064);
+    bad = bad + fail_if("all_scalars surrogate count == 2048", surr_count == 2048);
+    bad = bad + fail_if("out of range scalar rejected", not libunic::is_valid_scalar(1114112));
+    return bad;
+};
+
+// Verify Markus Kuhn malformed UTF-8 vectors, WHATWG maximal subpart, and streaming Partial vs Malformed.
+pro test_utf8_malformed_and_streaming(): int = {
+    var[mut] bad: int = 0;
+
+    // Overlong encodings.
+    var ov1: vec[u8] = { 192, 128 };
+    var ov2: vec[u8] = { 193, 191 };
+    var ov3: vec[u8] = { 224, 128, 128 };
+    var ov4: vec[u8] = { 224, 159, 191 };
+    var ov5: vec[u8] = { 240, 128, 128, 128 };
+    var ov6: vec[u8] = { 240, 143, 191, 191 };
+    bad = bad + fail_if("overlong C0 80", strict_err_is([bor]ov1, libunic::scalar::UtfErrorKind::OverlongSequence));
+    bad = bad + fail_if("overlong C1 BF", strict_err_is([bor]ov2, libunic::scalar::UtfErrorKind::OverlongSequence));
+    bad = bad + fail_if("overlong E0 80 80", strict_err_is([bor]ov3, libunic::scalar::UtfErrorKind::OverlongSequence));
+    bad = bad + fail_if("overlong E0 9F BF", strict_err_is([bor]ov4, libunic::scalar::UtfErrorKind::OverlongSequence));
+    bad = bad + fail_if("overlong F0 80 80 80", strict_err_is([bor]ov5, libunic::scalar::UtfErrorKind::OverlongSequence));
+    bad = bad + fail_if("overlong F0 8F BF BF", strict_err_is([bor]ov6, libunic::scalar::UtfErrorKind::OverlongSequence));
+
+    // CESU-8 / encoded UTF-16 surrogates (ED A0 80 .. ED BF BF).
+    var sur1: vec[u8] = { 237, 160, 128 };
+    var sur2: vec[u8] = { 237, 173, 191 };
+    var sur3: vec[u8] = { 237, 191, 191 };
+    bad = bad + fail_if("surrogate ED A0 80", strict_err_is([bor]sur1, libunic::scalar::UtfErrorKind::SurrogateCodepoint));
+    bad = bad + fail_if("surrogate ED AD BF", strict_err_is([bor]sur2, libunic::scalar::UtfErrorKind::SurrogateCodepoint));
+    bad = bad + fail_if("surrogate ED BF BF", strict_err_is([bor]sur3, libunic::scalar::UtfErrorKind::SurrogateCodepoint));
+
+    // Above U+10FFFF and invalid lead bytes.
+    var oor1: vec[u8] = { 244, 144, 128, 128 };
+    var oor2: vec[u8] = { 245, 128, 128, 128 };
+    var oor3: vec[u8] = { 254 };
+    var oor4: vec[u8] = { 255 };
+    var cont1: vec[u8] = { 128 };
+    var cont2: vec[u8] = { 191 };
+    bad = bad + fail_if("out-of-range F4 90 80 80", strict_err_is([bor]oor1, libunic::scalar::UtfErrorKind::OutOfRange));
+    bad = bad + fail_if("out-of-range F5 ...", strict_err_is([bor]oor2, libunic::scalar::UtfErrorKind::OutOfRange));
+    bad = bad + fail_if("out-of-range FE", strict_err_is([bor]oor3, libunic::scalar::UtfErrorKind::OutOfRange));
+    bad = bad + fail_if("out-of-range FF", strict_err_is([bor]oor4, libunic::scalar::UtfErrorKind::OutOfRange));
+    bad = bad + fail_if("stray cont 80", strict_err_is([bor]cont1, libunic::scalar::UtfErrorKind::InvalidLeadByte));
+    bad = bad + fail_if("stray cont BF", strict_err_is([bor]cont2, libunic::scalar::UtfErrorKind::InvalidLeadByte));
+
+    // Truncated sequences: UnexpectedEof in strict, Partial in scan_at, maximal subpart in decode_at.
+    var tr2: vec[u8] = { 194 };
+    var tr3: vec[u8] = { 226, 130 };
+    var tr4: vec[u8] = { 240, 159, 146 };
+    bad = bad + fail_if("trunc 2B strict", strict_err_is([bor]tr2, libunic::scalar::UtfErrorKind::UnexpectedEof));
+    bad = bad + fail_if("trunc 3B strict", strict_err_is([bor]tr3, libunic::scalar::UtfErrorKind::UnexpectedEof));
+    bad = bad + fail_if("trunc 4B strict", strict_err_is([bor]tr4, libunic::scalar::UtfErrorKind::UnexpectedEof));
+
+    var sc2: libunic::utf8::Utf8Scan = libunic::utf8::scan_at([bor]tr2, 0);
+    var sc3: libunic::utf8::Utf8Scan = libunic::utf8::scan_at([bor]tr3, 0);
+    var sc4: libunic::utf8::Utf8Scan = libunic::utf8::scan_at([bor]tr4, 0);
+    bad = bad + fail_if("scan trunc 2B Partial", is_scan_kind(sc2.kind, libunic::utf8::ScanKind::Partial) and sc2.len == 0);
+    bad = bad + fail_if("scan trunc 3B Partial", is_scan_kind(sc3.kind, libunic::utf8::ScanKind::Partial) and sc3.len == 0);
+    bad = bad + fail_if("scan trunc 4B Partial", is_scan_kind(sc4.kind, libunic::utf8::ScanKind::Partial) and sc4.len == 0);
+
+    // Early-rejection byte-2 guards in streaming scan_at (must be Malformed, never Partial).
+    var bad_ov3: vec[u8] = { 224, 128 };
+    var bad_sur: vec[u8] = { 237, 160 };
+    var bad_oor: vec[u8] = { 244, 144 };
+    bad = bad + fail_if("scan E0 80 Malformed", is_scan_kind(libunic::utf8::scan_at([bor]bad_ov3, 0).kind, libunic::utf8::ScanKind::Malformed));
+    bad = bad + fail_if("scan ED A0 Malformed", is_scan_kind(libunic::utf8::scan_at([bor]bad_sur, 0).kind, libunic::utf8::ScanKind::Malformed));
+    bad = bad + fail_if("scan F4 90 Malformed", is_scan_kind(libunic::utf8::scan_at([bor]bad_oor, 0).kind, libunic::utf8::ScanKind::Malformed));
+
+    // Incremental PTY scan_range over 4-byte rocket U+1F680 (F0 9F 9A 80).
+    var rocket: vec[u8] = { 240, 159, 154, 128 };
+    bad = bad + fail_if("rocket 1B Partial", is_scan_kind(libunic::utf8::scan_range([bor]rocket, 0, 1).kind, libunic::utf8::ScanKind::Partial));
+    bad = bad + fail_if("rocket 2B Partial", is_scan_kind(libunic::utf8::scan_range([bor]rocket, 0, 2).kind, libunic::utf8::ScanKind::Partial));
+    bad = bad + fail_if("rocket 3B Partial", is_scan_kind(libunic::utf8::scan_range([bor]rocket, 0, 3).kind, libunic::utf8::ScanKind::Partial));
+    var r4: libunic::utf8::Utf8Scan = libunic::utf8::scan_range([bor]rocket, 0, 4);
+    bad = bad + fail_if("rocket 4B Whole", is_scan_kind(r4.kind, libunic::utf8::ScanKind::Whole) and r4.cp == 128640 and r4.len == 4);
+
+    // WHATWG maximal-subpart replacement counts.
+    var ms3: vec[u8] = { 226, 130, 32 };
+    var ms3_cps: vec[u32] = libunic::utf8::decode_lossy([bor]ms3);
+    bad = bad + fail_if("WHATWG E2 82 20 -> 2 scalars", .len(ms3_cps) == 2 and ms3_cps[0] == 65533 and ms3_cps[1] == 32);
+
+    var ms4: vec[u8] = { 240, 159, 146, 32 };
+    var ms4_cps: vec[u32] = libunic::utf8::decode_lossy([bor]ms4);
+    bad = bad + fail_if("WHATWG F0 9F 92 20 -> 2 scalars", .len(ms4_cps) == 2 and ms4_cps[0] == 65533 and ms4_cps[1] == 32);
+
+    var ov3_cps: vec[u32] = libunic::utf8::decode_lossy([bor]ov3);
+    bad = bad + fail_if("WHATWG E0 80 80 -> 3 U+FFFD", .len(ov3_cps) == 3 and ov3_cps[0] == 65533 and ov3_cps[1] == 65533 and ov3_cps[2] == 65533);
+
+    var sur1_cps: vec[u32] = libunic::utf8::decode_lossy([bor]sur1);
+    bad = bad + fail_if("WHATWG ED A0 80 -> 3 U+FFFD", .len(sur1_cps) == 3);
+
+    var oor1_cps: vec[u32] = libunic::utf8::decode_lossy([bor]oor1);
+    bad = bad + fail_if("WHATWG F4 90 80 80 -> 4 U+FFFD", .len(oor1_cps) == 4);
+
+    var lossy_s: str = libunic::utf8::to_valid_str_lossy([bor]ms3);
+    bad = bad + fail_if("to_valid_str_lossy produces valid UTF-8", libunic::utf8::is_valid([bor].str_bytes(lossy_s)));
+
+    return bad;
+};
+
+// Verify forward/backward stepping symmetry and slice helpers.
+pro test_utf8_stepping_and_slices(): int = {
+    var[mut] bad: int = 0;
+    var text: str = "Aé€🚀中!";
+    var raw: vec[u8] = .str_bytes(text);
+    var n: int = .len(raw);
+    bad = bad + fail_if("text byte len == 14", n == 14);
+    bad = bad + fail_if("text is_valid", libunic::utf8::is_valid([bor]raw));
+    bad = bad + fail_if("text char_count == 6", libunic::utf8::char_count([bor]raw) == 6);
+
+    var[mut] pos: int = 0;
+    var[mut] count: int = 0;
+    while (pos < n) {
+        bad = bad + fail_if("boundary at pos", libunic::utf8::is_char_boundary([bor]raw, pos));
+        var nxt: int = libunic::utf8::next_pos([bor]raw, pos);
+        var prv: int = libunic::utf8::prev_pos([bor]raw, nxt);
+        bad = bad + fail_if("prev_pos(next_pos(p)) == p", prv == pos);
+        var[mut] mid: int = pos + 1;
+        while (mid < nxt) {
+            bad = bad + fail_if("interior byte is not boundary", not libunic::utf8::is_char_boundary([bor]raw, mid));
+            mid = mid + 1;
+        };
+        pos = nxt;
+        count = count + 1;
+    };
+    bad = bad + fail_if("boundary at end", libunic::utf8::is_char_boundary([bor]raw, n));
+    bad = bad + fail_if("stepped 6 chars", count == 6);
+    bad = bad + fail_if("slice_str euro", libunic::utf8::slice_str([bor]raw, 3, 6) == "€");
+    bad = bad + fail_if("slice_str rocket", libunic::utf8::slice_str([bor]raw, 6, 10) == "🚀");
+    bad = bad + fail_if("hex_val 0..f", libunic::utf8::hex_val(48) == 0 and libunic::utf8::hex_val(65) == 10 and libunic::utf8::hex_val(102) == 15 and libunic::utf8::hex_val(122) == -1);
+
+    var[mut] out: vec[u8] = {};
+    libunic::utf8::push_str([mut, bor]out, "hi ");
+    libunic::utf8::push_slice([mut, bor]out, [bor]raw, 6, 10);
+    bad = bad + fail_if("push_str + push_slice", .str_from_bytes(out) == "hi 🚀");
+
+    var empty_cps: vec[u32] = {};
+    var dec_strict: vec[u32] = libunic::utf8::decode_strict([bor]raw) || empty_cps;
+    bad = bad + fail_if("decode_strict valid count == 6", .len(dec_strict) == 6 and dec_strict[3] == 128640);
+    bad = bad + fail_if("encode_cp rocket", libunic::utf8::encode_cp(128640) == "🚀");
+    bad = bad + fail_if("push_cp_strict rejects surrogate", push_cp_strict_err_is(55296, libunic::scalar::UtfErrorKind::SurrogateCodepoint));
+    bad = bad + fail_if("push_cp_strict rejects > U+10FFFF", push_cp_strict_err_is(1114112, libunic::scalar::UtfErrorKind::OutOfRange));
+    return bad;
+};
+
+// Verify UTF-16 LE/BE codecs, malformed surrogates, UTF-32 codecs, BOM sniffing, and LSP offsets.
+pro test_utf16_utf32_bom_lsp(): int = {
+    var[mut] bad: int = 0;
+    var sample: str = "aé中🚀z";
+
+    // UTF-16 LE & BE round-trip.
+    var u16_le: vec[u8] = libunic::utf16::encode_bytes(sample, libunic::scalar::Endian::Little);
+    var u16_be: vec[u8] = libunic::utf16::encode_bytes(sample, libunic::scalar::Endian::Big);
+    bad = bad + fail_if("utf16 le len == 12", .len(u16_le) == 12);
+    bad = bad + fail_if("utf16 be len == 12", .len(u16_be) == 12);
+    var dec16_le: str = libunic::utf16::decode_bytes([bor]u16_le, libunic::scalar::Endian::Little) || "";
+    var dec16_be: str = libunic::utf16::decode_bytes([bor]u16_be, libunic::scalar::Endian::Big) || "";
+    bad = bad + fail_if("utf16 le round-trip", dec16_le == sample);
+    bad = bad + fail_if("utf16 be round-trip", dec16_be == sample);
+
+    // UTF-16 malformed surrogates and odd byte length.
+    var lone_hi_eof: vec[u16] = { 55296 };
+    var lone_hi_bmp: vec[u16] = { 55296, 65 };
+    var lone_lo: vec[u16] = { 56320 };
+    var rev_surr: vec[u16] = { 56320, 55296 };
+    bad = bad + fail_if("utf16 lone high eof", utf16_err_is([bor]lone_hi_eof, libunic::scalar::UtfErrorKind::UnpairedHighSurrogate));
+    bad = bad + fail_if("utf16 lone high + A", utf16_err_is([bor]lone_hi_bmp, libunic::scalar::UtfErrorKind::UnpairedHighSurrogate));
+    bad = bad + fail_if("utf16 lone low", utf16_err_is([bor]lone_lo, libunic::scalar::UtfErrorKind::UnpairedLowSurrogate));
+    bad = bad + fail_if("utf16 reversed pair", utf16_err_is([bor]rev_surr, libunic::scalar::UtfErrorKind::UnpairedLowSurrogate));
+
+    var lossy16: vec[u32] = libunic::utf16::decode_lossy([bor]lone_hi_bmp);
+    bad = bad + fail_if("utf16 lossy lone high + A", .len(lossy16) == 2 and lossy16[0] == 65533 and lossy16[1] == 65);
+
+    var odd16: vec[u8] = { 65, 0, 66 };
+    bad = bad + fail_if("utf16 odd bytes strict", utf16_bytes_err_is([bor]odd16, libunic::scalar::Endian::Little, libunic::scalar::UtfErrorKind::OddByteLength));
+    var odd16_lossy: str = libunic::utf16::decode_bytes_lossy([bor]odd16, libunic::scalar::Endian::Little);
+    bad = bad + fail_if("utf16 odd bytes lossy", odd16_lossy == "A" + libunic::utf8::encode_cp(65533));
+
+    // UTF-32 LE & BE round-trip and malformed inputs.
+    var u32_le: vec[u8] = libunic::utf32::encode_utf32_bytes(sample, libunic::scalar::Endian::Little);
+    var u32_be: vec[u8] = libunic::utf32::encode_utf32_bytes(sample, libunic::scalar::Endian::Big);
+    bad = bad + fail_if("utf32 le len == 20", .len(u32_le) == 20);
+    bad = bad + fail_if("utf32 be len == 20", .len(u32_be) == 20);
+    var dec32_le: str = libunic::utf32::decode_utf32_bytes([bor]u32_le, libunic::scalar::Endian::Little) || "";
+    var dec32_be: str = libunic::utf32::decode_utf32_bytes([bor]u32_be, libunic::scalar::Endian::Big) || "";
+    bad = bad + fail_if("utf32 le round-trip", dec32_le == sample);
+    bad = bad + fail_if("utf32 be round-trip", dec32_be == sample);
+
+    var u32_odd: vec[u8] = { 65, 0, 0 };
+    var u32_sur: vec[u8] = { 0, 216, 0, 0 };
+    var u32_oor: vec[u8] = { 0, 0, 17, 0 };
+    bad = bad + fail_if("utf32 odd bytes", utf32_bytes_err_is([bor]u32_odd, libunic::scalar::Endian::Little, libunic::scalar::UtfErrorKind::OddByteLength));
+    bad = bad + fail_if("utf32 surrogate word", utf32_bytes_err_is([bor]u32_sur, libunic::scalar::Endian::Little, libunic::scalar::UtfErrorKind::SurrogateCodepoint));
+    bad = bad + fail_if("utf32 out-of-range word", utf32_bytes_err_is([bor]u32_oor, libunic::scalar::Endian::Little, libunic::scalar::UtfErrorKind::OutOfRange));
+    bad = bad + fail_if("utf32 lossy surrogate", libunic::utf32::decode_utf32_bytes_lossy([bor]u32_sur, libunic::scalar::Endian::Little) == libunic::utf8::encode_cp(65533));
+
+    var zero_sp: libunic::utf16::SurrogatePair = { high = 0, low = 0 };
+    var sp: libunic::utf16::SurrogatePair = libunic::utf16::encode_surrogate_pair(128640) || zero_sp;
+    var sp_cp: u32 = libunic::utf16::decode_surrogate_pair(sp.high, sp.low) || 0;
+    bad = bad + fail_if("surrogate pair encode/decode U+1F680", sp.high == 55357 and sp.low == 56960 and sp_cp == 128640);
+    var ok_cps: vec[u32] = { 65, 8364, 128640 };
+    var bad_cps: vec[u32] = { 65, 55296 };
+    bad = bad + fail_if("validate_scalars valid", libunic::utf32::validate_scalars([bor]ok_cps) || false);
+    bad = bad + fail_if("validate_scalars rejects surrogate", validate_scalars_err_is([bor]bad_cps, libunic::scalar::UtfErrorKind::SurrogateCodepoint));
+
+    // BOM detection priority (UTF-32 LE FF FE 00 00 must NOT match UTF-16 LE).
+    var bom_32le: vec[u8] = { 255, 254, 0, 0, 65, 0, 0, 0 };
+    var bom_32be: vec[u8] = { 0, 0, 254, 255, 0, 0, 0, 65 };
+    var bom_8: vec[u8] = { 239, 187, 191, 65 };
+    var bom_16le: vec[u8] = { 255, 254, 65, 0 };
+    var bom_16be: vec[u8] = { 254, 255, 0, 65 };
+    var bom_none: vec[u8] = { 65, 66, 67 };
+    bad = bad + fail_if("BOM UTF-32 LE", is_bom_kind(libunic::utf32::detect_bom([bor]bom_32le), libunic::utf32::BomKind::Utf32Le) and libunic::utf32::strip_bom_offset([bor]bom_32le) == 4);
+    bad = bad + fail_if("BOM UTF-32 BE", is_bom_kind(libunic::utf32::detect_bom([bor]bom_32be), libunic::utf32::BomKind::Utf32Be) and libunic::utf32::strip_bom_offset([bor]bom_32be) == 4);
+    bad = bad + fail_if("BOM UTF-8", is_bom_kind(libunic::utf32::detect_bom([bor]bom_8), libunic::utf32::BomKind::Utf8) and libunic::utf32::strip_bom_offset([bor]bom_8) == 3);
+    bad = bad + fail_if("BOM UTF-16 LE", is_bom_kind(libunic::utf32::detect_bom([bor]bom_16le), libunic::utf32::BomKind::Utf16Le) and libunic::utf32::strip_bom_offset([bor]bom_16le) == 2);
+    bad = bad + fail_if("BOM UTF-16 BE", is_bom_kind(libunic::utf32::detect_bom([bor]bom_16be), libunic::utf32::BomKind::Utf16Be) and libunic::utf32::strip_bom_offset([bor]bom_16be) == 2);
+    bad = bad + fail_if("BOM None", is_bom_kind(libunic::utf32::detect_bom([bor]bom_none), libunic::utf32::BomKind::None) and libunic::utf32::strip_bom_offset([bor]bom_none) == 0);
+
+    // LSP 3.17 UTF-8 <-> UTF-16 offset conversion on "aé中🚀z" (11 bytes, 6 UTF-16 code units).
+    var line: vec[u8] = .str_bytes(sample);
+    bad = bad + fail_if("lsp byte 0 -> u16 0", libunic::utf16::utf8_offset_to_utf16([bor]line, 0) == 0);
+    bad = bad + fail_if("lsp byte 1 -> u16 1", libunic::utf16::utf8_offset_to_utf16([bor]line, 1) == 1);
+    bad = bad + fail_if("lsp byte 3 -> u16 2", libunic::utf16::utf8_offset_to_utf16([bor]line, 3) == 2);
+    bad = bad + fail_if("lsp byte 6 -> u16 3", libunic::utf16::utf8_offset_to_utf16([bor]line, 6) == 3);
+    bad = bad + fail_if("lsp byte 10 -> u16 5", libunic::utf16::utf8_offset_to_utf16([bor]line, 10) == 5);
+    bad = bad + fail_if("lsp byte 11 -> u16 6", libunic::utf16::utf8_offset_to_utf16([bor]line, 11) == 6);
+
+    bad = bad + fail_if("lsp u16 0 -> byte 0", libunic::utf16::utf16_offset_to_utf8([bor]line, 0) == 0);
+    bad = bad + fail_if("lsp u16 1 -> byte 1", libunic::utf16::utf16_offset_to_utf8([bor]line, 1) == 1);
+    bad = bad + fail_if("lsp u16 2 -> byte 3", libunic::utf16::utf16_offset_to_utf8([bor]line, 2) == 3);
+    bad = bad + fail_if("lsp u16 3 -> byte 6", libunic::utf16::utf16_offset_to_utf8([bor]line, 3) == 6);
+    bad = bad + fail_if("lsp mid-surrogate u16 4 clamps to byte 6", libunic::utf16::utf16_offset_to_utf8([bor]line, 4) == 6);
+    bad = bad + fail_if("lsp u16 5 -> byte 10", libunic::utf16::utf16_offset_to_utf8([bor]line, 5) == 10);
+    bad = bad + fail_if("lsp u16 6 -> byte 11", libunic::utf16::utf16_offset_to_utf8([bor]line, 6) == 11);
+    bad = bad + fail_if("lsp u16 99 clamps to byte 11", libunic::utf16::utf16_offset_to_utf8([bor]line, 99) == 11);
+    bad = bad + fail_if("lsp u16 -5 clamps to byte 0", libunic::utf16::utf16_offset_to_utf8([bor]line, -5) == 0);
+
+    // Table indexing helper sanity.
+    bad = bad + fail_if("tables stage1 plane 0", libunic::tables::stage1_index(65) == 0 and libunic::tables::page_offset(65) == 65);
+    bad = bad + fail_if("tables stage1 plane 14", libunic::tables::stage1_index(917504) == 1024);
+    bad = bad + fail_if("tables stage1 plane 5 unassigned", libunic::tables::stage1_index(327680) == -1);
+    bad = bad + fail_if("tables pua plane 15/16", libunic::tables::is_pua_plane(983040) and libunic::tables::is_pua_plane(1114109) and not libunic::tables::is_pua_plane(1114110));
+    bad = bad + fail_if("tables noncharacter", libunic::tables::is_noncharacter(65534) and libunic::tables::is_noncharacter(64976) and not libunic::tables::is_noncharacter(65));
+
+    return bad;
+};
+
+pro[exp] run_utf(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_all_scalars();
+    bad = bad + test_utf8_malformed_and_streaming();
+    bad = bad + test_utf8_stepping_and_slices();
+    bad = bad + test_utf16_utf32_bom_lsp();
+    if (bad == 0) {
+        std::io::echo_str("ok   t_utf (all 1,112,064 scalars + Markus Kuhn + UTF-16/32 + BOM + LSP)");
+    };
+    return bad;
+};

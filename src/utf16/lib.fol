@@ -1,0 +1,240 @@
+// UTF-16 surrogate math, strict/lossy unit and byte codecs, and formal surrogate bounds.
+
+use std: pkg = {"std"};
+use scalar: loc = {"../scalar"};
+use utf8: loc = {"../utf8"};
+
+typ[exp] SurrogatePair: rec = {
+    high: u16,
+    low: u16,
+};
+
+typ[exp] Utf16Step: rec = {
+    cp: u32,
+    units: int,
+    valid: bol,
+};
+
+fun[exp] is_high_surrogate(u: u16): bol = {
+    return u >= 55296 and u <= 56319;
+};
+
+fun[exp] is_low_surrogate(u: u16): bol = {
+    return u >= 56320 and u <= 57343;
+};
+
+fun[exp] utf16_len(cp: u32): int = {
+    return scalar::utf16_len(cp);
+};
+
+fun[exp] surrogate_high_int(cp: int): int = {
+    return 55296 + ((cp - 65536) / 1024);
+};
+
+fun[exp] surrogate_low_int(cp: int): int = {
+    return 56320 + ((cp - 65536) % 1024);
+};
+
+thm[exp] surrogate_pair_high_bounds(cp: int):
+65536 <= cp and cp <= 1114111 ->
+55296 <= surrogate_high_int(cp) and surrogate_high_int(cp) <= 56319 = prf {
+    fix h;
+    unf surrogate_high_int;
+    lia;
+};
+
+thm[exp] surrogate_pair_low_bounds(cp: int):
+65536 <= cp and cp <= 1114111 ->
+56320 <= surrogate_low_int(cp) and surrogate_low_int(cp) <= 57343 = prf {
+    fix h;
+    unf surrogate_low_int;
+    lia;
+};
+
+fun[exp] encode_surrogate_pair(cp: u32): SurrogatePair / scalar::UtfError = {
+    if (cp < 65536 or cp > scalar::MAX_SCALAR) {
+        report scalar::utf_error(scalar::UtfErrorKind::OutOfRange, 0, 0);
+    };
+    var c: int = scalar::from_u32(cp);
+    var hi: u16 = scalar::to_u16(surrogate_high_int(c));
+    var lo: u16 = scalar::to_u16(surrogate_low_int(c));
+    return { high = hi, low = lo };
+};
+
+fun[exp] decode_surrogate_pair(high: u16, low: u16): u32 / scalar::UtfError = {
+    if (not is_high_surrogate(high)) {
+        report scalar::utf_error(scalar::UtfErrorKind::UnpairedLowSurrogate, 0, 1);
+    };
+    if (not is_low_surrogate(low)) {
+        report scalar::utf_error(scalar::UtfErrorKind::UnpairedHighSurrogate, 0, 1);
+    };
+    var h: int = scalar::from_u16(high) - 55296;
+    var l: int = scalar::from_u16(low) - 56320;
+    return scalar::to_u32(65536 + .shl(h, 10) + l);
+};
+
+fun[exp] decode_unit_at(units[bor]: vec[u16], pos: int): Utf16Step = {
+    var n: int = .len(units);
+    if (pos < 0 or pos >= n) {
+        return { cp = scalar::REPLACEMENT_CHAR, units = 0, valid = false };
+    };
+    var u0: u16 = units[pos];
+    if (is_high_surrogate(u0)) {
+        if (pos + 1 >= n) {
+            return { cp = scalar::REPLACEMENT_CHAR, units = 1, valid = false };
+        };
+        var u1: u16 = units[pos + 1];
+        if (not is_low_surrogate(u1)) {
+            return { cp = scalar::REPLACEMENT_CHAR, units = 1, valid = false };
+        };
+        var h: int = scalar::from_u16(u0) - 55296;
+        var l: int = scalar::from_u16(u1) - 56320;
+        return { cp = scalar::to_u32(65536 + .shl(h, 10) + l), units = 2, valid = true };
+    };
+    if (is_low_surrogate(u0)) {
+        return { cp = scalar::REPLACEMENT_CHAR, units = 1, valid = false };
+    };
+    return { cp = scalar::to_u32(scalar::from_u16(u0)), units = 1, valid = true };
+};
+
+fun[exp] decode_strict(units[bor]: vec[u16]): vec[u32] / scalar::UtfError = {
+    var n: int = .len(units);
+    var[mut] out: vec[u32] = {};
+    out.reserve(n);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var u0: u16 = units[pos];
+        if (is_high_surrogate(u0)) {
+            if (pos + 1 >= n) {
+                report scalar::utf_error(scalar::UtfErrorKind::UnpairedHighSurrogate, pos, 1);
+            };
+            var u1: u16 = units[pos + 1];
+            if (not is_low_surrogate(u1)) {
+                report scalar::utf_error(scalar::UtfErrorKind::UnpairedHighSurrogate, pos, 1);
+            };
+            var h: int = scalar::from_u16(u0) - 55296;
+            var l: int = scalar::from_u16(u1) - 56320;
+            out.push(scalar::to_u32(65536 + .shl(h, 10) + l));
+            pos = pos + 2;
+        } else if (is_low_surrogate(u0)) {
+            report scalar::utf_error(scalar::UtfErrorKind::UnpairedLowSurrogate, pos, 1);
+        } else {
+            out.push(scalar::to_u32(scalar::from_u16(u0)));
+            pos = pos + 1;
+        };
+    };
+    return out;
+};
+
+fun[exp] decode_lossy(units[bor]: vec[u16]): vec[u32] = {
+    var n: int = .len(units);
+    var[mut] out: vec[u32] = {};
+    out.reserve(n);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var step: Utf16Step = decode_unit_at(units, pos);
+        out.push(step.cp);
+        if (step.units <= 0) { pos = pos + 1; } else { pos = pos + step.units; };
+    };
+    return out;
+};
+
+fun read_u16_pair(b0: u8, b1: u8, endian: scalar::Endian): u16 = {
+    var x0: int = .widen(b0);
+    var x1: int = .widen(b1);
+    when(endian) {
+        is(scalar::Endian::Little) { return scalar::to_u16(.bit_or(x0, .shl(x1, 8))); }
+        is(scalar::Endian::Big) { return scalar::to_u16(.bit_or(.shl(x0, 8), x1)); }
+    };
+};
+
+fun[exp] decode_bytes(bytes[bor]: vec[u8], endian: scalar::Endian): str / scalar::UtfError = {
+    var n: int = .len(bytes);
+    if ((n % 2) != 0) {
+        report scalar::utf_error(scalar::UtfErrorKind::OddByteLength, n - 1, 1);
+    };
+    var count: int = n / 2;
+    var[mut] units: vec[u16] = {};
+    units.reserve(count);
+    var[mut] i: int = 0;
+    while (i < n) {
+        units.push(read_u16_pair(bytes[i], bytes[i + 1], endian));
+        i = i + 2;
+    };
+    var cps: vec[u32] = decode_strict([bor]units) || report;
+    return utf8::encode_cps([bor]cps);
+};
+
+fun[exp] decode_bytes_lossy(bytes[bor]: vec[u8], endian: scalar::Endian): str = {
+    var n: int = .len(bytes);
+    var pairs: int = n / 2;
+    var[mut] units: vec[u16] = {};
+    units.reserve(pairs);
+    var[mut] i: int = 0;
+    while (i + 1 < n) {
+        units.push(read_u16_pair(bytes[i], bytes[i + 1], endian));
+        i = i + 2;
+    };
+    var[mut] cps: vec[u32] = decode_lossy([bor]units);
+    if ((n % 2) != 0) {
+        cps.push(scalar::REPLACEMENT_CHAR);
+    };
+    return utf8::encode_cps([bor]cps);
+};
+
+pro[exp] push_cp_units(out[mut, bor]: vec[u16], cp: u32): non = {
+    var[mut] c: int = scalar::from_u32(cp);
+    if (not scalar::is_valid_scalar(cp)) { c = 65533; };
+    if (c < 65536) {
+        out.push(scalar::to_u16(c));
+    } else {
+        out.push(scalar::to_u16(surrogate_high_int(c)));
+        out.push(scalar::to_u16(surrogate_low_int(c)));
+    };
+    return;
+};
+
+fun[exp] encode_str(text: str): vec[u16] = {
+    var raw: vec[u8] = .str_bytes(text);
+    var n: int = .len(raw);
+    var[mut] out: vec[u16] = {};
+    out.reserve(n);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var step: utf8::Utf8Step = utf8::decode_at([bor]raw, pos);
+        var c: int = scalar::from_u32(step.cp);
+        if (c < 65536) {
+            out.push(scalar::to_u16(c));
+        } else {
+            out.push(scalar::to_u16(surrogate_high_int(c)));
+            out.push(scalar::to_u16(surrogate_low_int(c)));
+        };
+        if (step.len <= 0) { pos = pos + 1; } else { pos = pos + step.len; };
+    };
+    return out;
+};
+
+fun[exp] encode_bytes(text: str, endian: scalar::Endian): vec[u8] = {
+    var units: vec[u16] = encode_str(text);
+    var n: int = .len(units);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n * 2);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var u: int = scalar::from_u16(units[i]);
+        var lo: u8 = scalar::to_u8(.bit_and(u, 255));
+        var hi: u8 = scalar::to_u8(.bit_and(.ushr(u, 8), 255));
+        when(endian) {
+            is(scalar::Endian::Little) {
+                out.push(lo);
+                out.push(hi);
+            }
+            is(scalar::Endian::Big) {
+                out.push(hi);
+                out.push(lo);
+            }
+        };
+        i = i + 1;
+    };
+    return out;
+};

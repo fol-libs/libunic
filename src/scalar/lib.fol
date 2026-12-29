@@ -1,0 +1,119 @@
+// Core Unicode scalar invariants, shared error/endian types, and formal proofs.
+
+con[exp] MAX_SCALAR: u32 = 1114111;
+con[exp] REPLACEMENT_CHAR: u32 = 65533;
+
+typ[exp] UtfErrorKind: ent = {
+    con UnexpectedEof;
+    con InvalidLeadByte;
+    con InvalidContinuation;
+    con OverlongSequence;
+    con SurrogateCodepoint;
+    con OutOfRange;
+    con UnpairedHighSurrogate;
+    con UnpairedLowSurrogate;
+    con OddByteLength;
+};
+
+typ[exp] UtfError: rec = {
+    kind: UtfErrorKind,
+    offset: int,
+    len: int,
+};
+
+typ[exp] Endian: ent = {
+    con Little;
+    con Big;
+};
+
+fun[exp] utf_error(kind: UtfErrorKind, offset: int, len: int): UtfError = {
+    return { kind = kind, offset = offset, len = len };
+};
+
+fun[exp] to_u8(n: int): u8 = {
+    return .narrow(.bit_and(n, 255)) || 0;
+};
+
+fun[exp] from_u8(v: u8): int = {
+    return .widen(v);
+};
+
+fun[exp] to_u16(n: int): u16 = {
+    return .narrow(.bit_and(n, 65535)) || 0;
+};
+
+fun[exp] from_u16(v: u16): int = {
+    return .widen(v);
+};
+
+fun[exp] to_u32(n: int): u32 = {
+    if (n < 0) { return 0; };
+    return .narrow(n) || 0;
+};
+
+fun[exp] from_u32(v: u32): int = {
+    return .widen(v);
+};
+
+fun[exp] is_valid_scalar(cp: u32): bol = {
+    if (cp > 1114111) { return false; };
+    if (cp >= 55296 and cp <= 57343) { return false; };
+    return true;
+};
+
+fun[exp] is_surrogate(cp: u32): bol = {
+    return cp >= 55296 and cp <= 57343;
+};
+
+fun[exp] utf8_len(cp: u32): int = {
+    if (cp < 128) { return 1; };
+    if (cp < 2048) { return 2; };
+    if (cp < 65536) { return 3; };
+    return 4;
+};
+
+fun[exp] utf16_len(cp: u32): int = {
+    if (cp < 65536) { return 1; };
+    return 2;
+};
+
+fun[exp] clamp_display_width(w: int): int = {
+    if (w < 0) { return 0; };
+    if (w > 2) { return 2; };
+    return w;
+};
+
+fun[exp] hangul_s_index(cp: int): int = {
+    return (cp - 44032) / 588;
+};
+
+thm[exp] surrogates_never_valid(cp: u32):
+is_surrogate(cp) -> is_valid_scalar(cp) == false = prf {
+    unf is_surrogate, is_valid_scalar;
+    lia;
+};
+
+thm[exp] utf8_len_in_bounds(cp: u32):
+is_valid_scalar(cp) -> 1 <= utf8_len(cp) and utf8_len(cp) <= 4 = prf {
+    unf is_valid_scalar, utf8_len;
+    lia;
+};
+
+thm[exp] utf16_len_in_bounds(cp: u32):
+is_valid_scalar(cp) -> 1 <= utf16_len(cp) and utf16_len(cp) <= 2 = prf {
+    unf is_valid_scalar, utf16_len;
+    lia;
+};
+
+thm[exp] display_width_bounded(w: int):
+0 <= clamp_display_width(w) and clamp_display_width(w) <= 2 = prf {
+    unf clamp_display_width;
+    lia;
+};
+
+thm[exp] hangul_s_index_bounds(cp: int):
+44032 <= cp and cp <= 55203 -> 0 <= hangul_s_index(cp) and hangul_s_index(cp) < 19 = prf {
+    fix h;
+    unf hangul_s_index;
+    lia;
+};

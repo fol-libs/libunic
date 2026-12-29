@@ -1,0 +1,175 @@
+// UTF-32 LE/BE codecs, BOM detection, and scalar vector validation.
+
+use std: pkg = {"std"};
+use scalar: loc = {"../scalar"};
+use utf8: loc = {"../utf8"};
+
+typ[exp] BomKind: ent = {
+    con None;
+    con Utf8;
+    con Utf16Le;
+    con Utf16Be;
+    con Utf32Le;
+    con Utf32Be;
+};
+
+// Detect BOM checking 4-byte UTF-32 signatures before 2-byte UTF-16 and 3-byte UTF-8.
+fun[exp] detect_bom(bytes[bor]: vec[u8]): BomKind = {
+    var n: int = .len(bytes);
+    if (n >= 4) {
+        var b0: int = .widen(bytes[0]);
+        var b1: int = .widen(bytes[1]);
+        var b2: int = .widen(bytes[2]);
+        var b3: int = .widen(bytes[3]);
+        if (b0 == 255 and b1 == 254 and b2 == 0 and b3 == 0) {
+            return BomKind::Utf32Le;
+        };
+        if (b0 == 0 and b1 == 0 and b2 == 254 and b3 == 255) {
+            return BomKind::Utf32Be;
+        };
+    };
+    if (n >= 3) {
+        var c0: int = .widen(bytes[0]);
+        var c1: int = .widen(bytes[1]);
+        var c2: int = .widen(bytes[2]);
+        if (c0 == 239 and c1 == 187 and c2 == 191) {
+            return BomKind::Utf8;
+        };
+    };
+    if (n >= 2) {
+        var d0: int = .widen(bytes[0]);
+        var d1: int = .widen(bytes[1]);
+        if (d0 == 255 and d1 == 254) {
+            return BomKind::Utf16Le;
+        };
+        if (d0 == 254 and d1 == 255) {
+            return BomKind::Utf16Be;
+        };
+    };
+    return BomKind::None;
+};
+
+fun[exp] bom_len(kind: BomKind): int = {
+    when(kind) {
+        is(BomKind::None) { return 0; }
+        is(BomKind::Utf8) { return 3; }
+        is(BomKind::Utf16Le) { return 2; }
+        is(BomKind::Utf16Be) { return 2; }
+        is(BomKind::Utf32Le) { return 4; }
+        is(BomKind::Utf32Be) { return 4; }
+    };
+};
+
+fun[exp] strip_bom_offset(bytes[bor]: vec[u8]): int = {
+    return bom_len(detect_bom(bytes));
+};
+
+fun read_u32_word(b0: u8, b1: u8, b2: u8, b3: u8, endian: scalar::Endian): int = {
+    var x0: int = .widen(b0);
+    var x1: int = .widen(b1);
+    var x2: int = .widen(b2);
+    var x3: int = .widen(b3);
+    when(endian) {
+        is(scalar::Endian::Little) {
+            return .bit_or(x0, .bit_or(.shl(x1, 8), .bit_or(.shl(x2, 16), .shl(x3, 24))));
+        }
+        is(scalar::Endian::Big) {
+            return .bit_or(.shl(x0, 24), .bit_or(.shl(x1, 16), .bit_or(.shl(x2, 8), x3)));
+        }
+    };
+};
+
+fun[exp] validate_scalars(cps[bor]: vec[u32]): bol / scalar::UtfError = {
+    var n: int = .len(cps);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var cp: u32 = cps[i];
+        if (scalar::is_surrogate(cp)) {
+            report scalar::utf_error(scalar::UtfErrorKind::SurrogateCodepoint, i, 1);
+        };
+        if (cp > scalar::MAX_SCALAR) {
+            report scalar::utf_error(scalar::UtfErrorKind::OutOfRange, i, 1);
+        };
+        i = i + 1;
+    };
+    return true;
+};
+
+fun[exp] decode_utf32_bytes(bytes[bor]: vec[u8], endian: scalar::Endian): str / scalar::UtfError = {
+    var n: int = .len(bytes);
+    if ((n % 4) != 0) {
+        report scalar::utf_error(scalar::UtfErrorKind::OddByteLength, n - (n % 4), n % 4);
+    };
+    var[mut] cps: vec[u32] = {};
+    cps.reserve(n / 4);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var w: int = read_u32_word(bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3], endian);
+        if (w < 0 or w > 1114111) {
+            report scalar::utf_error(scalar::UtfErrorKind::OutOfRange, i, 4);
+        };
+        var cp: u32 = scalar::to_u32(w);
+        if (scalar::is_surrogate(cp)) {
+            report scalar::utf_error(scalar::UtfErrorKind::SurrogateCodepoint, i, 4);
+        };
+        cps.push(cp);
+        i = i + 4;
+    };
+    return utf8::encode_cps([bor]cps);
+};
+
+fun[exp] decode_utf32_bytes_lossy(bytes[bor]: vec[u8], endian: scalar::Endian): str = {
+    var n: int = .len(bytes);
+    var[mut] cps: vec[u32] = {};
+    cps.reserve((n / 4) + 1);
+    var[mut] i: int = 0;
+    while (i + 3 < n) {
+        var w: int = read_u32_word(bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3], endian);
+        if (w < 0 or w > 1114111) {
+            cps.push(scalar::REPLACEMENT_CHAR);
+        } else {
+            var cp: u32 = scalar::to_u32(w);
+            if (scalar::is_surrogate(cp)) {
+                cps.push(scalar::REPLACEMENT_CHAR);
+            } else {
+                cps.push(cp);
+            };
+        };
+        i = i + 4;
+    };
+    if ((n % 4) != 0) {
+        cps.push(scalar::REPLACEMENT_CHAR);
+    };
+    return utf8::encode_cps([bor]cps);
+};
+
+fun[exp] encode_utf32_bytes(text: str, endian: scalar::Endian): vec[u8] = {
+    var cps: vec[u32] = utf8::decode_str(text);
+    var n: int = .len(cps);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n * 4);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var c: int = scalar::from_u32(cps[i]);
+        var b0: u8 = scalar::to_u8(.bit_and(c, 255));
+        var b1: u8 = scalar::to_u8(.bit_and(.ushr(c, 8), 255));
+        var b2: u8 = scalar::to_u8(.bit_and(.ushr(c, 16), 255));
+        var b3: u8 = scalar::to_u8(.bit_and(.ushr(c, 24), 255));
+        when(endian) {
+            is(scalar::Endian::Little) {
+                out.push(b0);
+                out.push(b1);
+                out.push(b2);
+                out.push(b3);
+            }
+            is(scalar::Endian::Big) {
+                out.push(b3);
+                out.push(b2);
+                out.push(b1);
+                out.push(b0);
+            }
+        };
+        i = i + 1;
+    };
+    return out;
+};

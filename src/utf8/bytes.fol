@@ -1,0 +1,144 @@
+// UTF-8 encoding writers and safe byte-slice helpers.
+
+fun[exp] utf8_len(cp: u32): int = {
+    return scalar::utf8_len(cp);
+};
+
+pro[exp] push_cp(out[mut, bor]: vec[u8], cp: u32): non = {
+    var[mut] c: int = scalar::from_u32(cp);
+    if (not scalar::is_valid_scalar(cp)) { c = 65533; };
+    if (c < 128) {
+        out.push(scalar::to_u8(c));
+    } else if (c < 2048) {
+        out.push(scalar::to_u8(.bit_or(192, .ushr(c, 6))));
+        out.push(scalar::to_u8(.bit_or(128, .bit_and(c, 63))));
+    } else if (c < 65536) {
+        out.push(scalar::to_u8(.bit_or(224, .ushr(c, 12))));
+        out.push(scalar::to_u8(.bit_or(128, .bit_and(.ushr(c, 6), 63))));
+        out.push(scalar::to_u8(.bit_or(128, .bit_and(c, 63))));
+    } else {
+        out.push(scalar::to_u8(.bit_or(240, .ushr(c, 18))));
+        out.push(scalar::to_u8(.bit_or(128, .bit_and(.ushr(c, 12), 63))));
+        out.push(scalar::to_u8(.bit_or(128, .bit_and(.ushr(c, 6), 63))));
+        out.push(scalar::to_u8(.bit_or(128, .bit_and(c, 63))));
+    };
+    return;
+};
+
+pro[exp] push_cp_strict(out[mut, bor]: vec[u8], cp: u32): non / scalar::UtfError = {
+    if (scalar::is_surrogate(cp)) {
+        report scalar::utf_error(scalar::UtfErrorKind::SurrogateCodepoint, 0, 0);
+    };
+    if (cp > scalar::MAX_SCALAR) {
+        report scalar::utf_error(scalar::UtfErrorKind::OutOfRange, 0, 0);
+    };
+    push_cp(out, cp);
+    return;
+};
+
+fun[exp] encode_cp(cp: u32): str = {
+    var[mut] out: vec[u8] = {};
+    var[mut] c: int = scalar::from_u32(cp);
+    if (not scalar::is_valid_scalar(cp)) { c = 65533; };
+    if (c < 128) {
+        out.push(scalar::to_u8(c));
+    } else if (c < 2048) {
+        out.push(scalar::to_u8(.bit_or(192, .ushr(c, 6))));
+        out.push(scalar::to_u8(.bit_or(128, .bit_and(c, 63))));
+    } else if (c < 65536) {
+        out.push(scalar::to_u8(.bit_or(224, .ushr(c, 12))));
+        out.push(scalar::to_u8(.bit_or(128, .bit_and(.ushr(c, 6), 63))));
+        out.push(scalar::to_u8(.bit_or(128, .bit_and(c, 63))));
+    } else {
+        out.push(scalar::to_u8(.bit_or(240, .ushr(c, 18))));
+        out.push(scalar::to_u8(.bit_or(128, .bit_and(.ushr(c, 12), 63))));
+        out.push(scalar::to_u8(.bit_or(128, .bit_and(.ushr(c, 6), 63))));
+        out.push(scalar::to_u8(.bit_or(128, .bit_and(c, 63))));
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] encode_cps(cps[bor]: vec[u32]): str = {
+    var n: int = .len(cps);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var cp: u32 = cps[i];
+        var[mut] c: int = scalar::from_u32(cp);
+        if (not scalar::is_valid_scalar(cp)) { c = 65533; };
+        if (c < 128) {
+            out.push(scalar::to_u8(c));
+        } else if (c < 2048) {
+            out.push(scalar::to_u8(.bit_or(192, .ushr(c, 6))));
+            out.push(scalar::to_u8(.bit_or(128, .bit_and(c, 63))));
+        } else if (c < 65536) {
+            out.push(scalar::to_u8(.bit_or(224, .ushr(c, 12))));
+            out.push(scalar::to_u8(.bit_or(128, .bit_and(.ushr(c, 6), 63))));
+            out.push(scalar::to_u8(.bit_or(128, .bit_and(c, 63))));
+        } else {
+            out.push(scalar::to_u8(.bit_or(240, .ushr(c, 18))));
+            out.push(scalar::to_u8(.bit_or(128, .bit_and(.ushr(c, 12), 63))));
+            out.push(scalar::to_u8(.bit_or(128, .bit_and(.ushr(c, 6), 63))));
+            out.push(scalar::to_u8(.bit_or(128, .bit_and(c, 63))));
+        };
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] byte_at(bytes[bor]: vec[u8], pos: int): int = {
+    if (pos < 0 or pos >= .len(bytes)) { return -1; };
+    return .widen(bytes[pos]);
+};
+
+fun[exp] slice_bytes(bytes[bor]: vec[u8], start: int, end_ex: int): vec[u8] = {
+    var n: int = .len(bytes);
+    var[mut] s: int = start;
+    var[mut] e: int = end_ex;
+    if (s < 0) { s = 0; };
+    if (s > n) { s = n; };
+    if (e < s) { e = s; };
+    if (e > n) { e = n; };
+    var[mut] out: vec[u8] = {};
+    out.reserve(e - s);
+    var[mut] i: int = s;
+    while (i < e) {
+        out.push(bytes[i]);
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] slice_str(bytes[bor]: vec[u8], start: int, end_ex: int): str = {
+    return .str_from_bytes(slice_bytes(bytes, start, end_ex));
+};
+
+pro[exp] push_slice(out[mut, bor]: vec[u8], src[bor]: vec[u8], start: int, end_ex: int): non = {
+    var n: int = .len(src);
+    var[mut] s: int = start;
+    var[mut] e: int = end_ex;
+    if (s < 0) { s = 0; };
+    if (s > n) { s = n; };
+    if (e < s) { e = s; };
+    if (e > n) { e = n; };
+    var[mut] i: int = s;
+    while (i < e) {
+        out.push(src[i]);
+        i = i + 1;
+    };
+    return;
+};
+
+pro[exp] push_str(out[mut, bor]: vec[u8], text: str): non = {
+    var raw: vec[u8] = .str_bytes(text);
+    push_slice(out, [bor]raw, 0, .len(raw));
+    return;
+};
+
+fun[exp] hex_val(b: int): int = {
+    if (b >= 48 and b <= 57) { return b - 48; };
+    if (b >= 65 and b <= 70) { return b - 55; };
+    if (b >= 97 and b <= 102) { return b - 87; };
+    return -1;
+};

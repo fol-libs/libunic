@@ -1,0 +1,50 @@
+// Shared indexing and bit-unpacking helpers for generated Unicode 16.0.0 lookup tables.
+
+use scalar: loc = {"../scalar"};
+
+con[exp] UNICODE_VERSION: str = "16.0.0";
+con[exp] STAGE1_PAGES: int = 1280;
+con[exp] PAGE_SIZE: int = 256;
+
+// Map codepoint to compact stage-1 page index (Planes 0..3 -> 0..1023, Plane 14 -> 1024..1279), or -1.
+fun[exp] stage1_index(cp: u32): int = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 262144) {
+        return .ushr(c, 8);
+    };
+    if (c >= 917504 and c < 983040) {
+        return 1024 + .ushr(c - 917504, 8);
+    };
+    return -1;
+};
+
+fun[exp] page_offset(cp: u32): int = {
+    return .bit_and(scalar::from_u32(cp), 255);
+};
+
+fun[exp] is_pua_plane(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    return (c >= 983040 and c <= 1048573) or (c >= 1048576 and c <= 1114109);
+};
+
+fun[exp] is_noncharacter(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c >= 64976 and c <= 65007) { return true; };
+    var low16: int = .bit_and(c, 65535);
+    return low16 == 65534 or low16 == 65535;
+};
+
+// Unpack lower 21-bit start codepoint from a packed (lo | hi<<21 | val<<42) range entry.
+fun[exp] range_lo(entry: int): int = {
+    return .bit_and(entry, 2097151);
+};
+
+// Unpack inclusive 21-bit end codepoint from a packed (lo | hi<<21 | val<<42) range entry.
+fun[exp] range_hi(entry: int): int = {
+    return .bit_and(.ushr(entry, 21), 2097151);
+};
+
+// Unpack payload value from a packed (lo | hi<<21 | val<<42) range entry.
+fun[exp] range_val(entry: int): int = {
+    return .ushr(entry, 42);
+};
