@@ -1,0 +1,529 @@
+// Public UAX #9 Unicode 16.0.0 Bidirectional Algorithm API (levels, runs, L2 reordering, L4 mirroring).
+
+use std: pkg = {"std"};
+use scalar: loc = {"../scalar"};
+use utf8: loc = {"../utf8"};
+use tables: loc = {"../tables"};
+
+typ[exp] BaseDir: ent = {
+    con Auto;
+    con Ltr;
+    con Rtl;
+};
+
+typ[exp] Dir: ent = {
+    con Ltr;
+    con Rtl;
+};
+
+typ[exp] BidiClass: ent = {
+    con L;
+    con R;
+    con Al;
+    con En;
+    con Es;
+    con Et;
+    con An;
+    con Cs;
+    con Nsm;
+    con Bn;
+    con B;
+    con S;
+    con Ws;
+    con On;
+    con Lre;
+    con Lro;
+    con Rle;
+    con Rlo;
+    con Pdf;
+    con Lri;
+    con Rli;
+    con Fsi;
+    con Pdi;
+};
+
+typ[exp] BidiRun: rec = {
+    start: int,
+    end_ex: int,
+    level: u8,
+    dir: Dir,
+};
+
+typ[exp] BidiInfo: rec = {
+    base_dir: Dir,
+    base_level: u8,
+    has_rtl: bol,
+    levels: vec[u8],
+    runs: vec[BidiRun],
+};
+
+fun bidi_class_u8(cp: u32): u8 = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) {
+        if ((c >= 65 and c <= 90) or (c >= 97 and c <= 122)) { return BC_L; };
+        if (c >= 48 and c <= 57) { return BC_EN; };
+        if (c == 32 or c == 12) { return BC_WS; };
+        if (c == 10 or c == 13 or (c >= 28 and c <= 30)) { return BC_B; };
+        if (c == 9 or c == 11 or c == 31) { return BC_S; };
+    };
+    return scalar::to_u8(tables::bidi_class_id(cp));
+};
+
+fun[exp] bidi_class(cp: u32): BidiClass = {
+    when(scalar::from_u8(bidi_class_u8(cp))) {
+        case(0) { return BidiClass::L; }
+        case(1) { return BidiClass::R; }
+        case(2) { return BidiClass::Al; }
+        case(3) { return BidiClass::En; }
+        case(4) { return BidiClass::Es; }
+        case(5) { return BidiClass::Et; }
+        case(6) { return BidiClass::An; }
+        case(7) { return BidiClass::Cs; }
+        case(8) { return BidiClass::Nsm; }
+        case(9) { return BidiClass::Bn; }
+        case(10) { return BidiClass::B; }
+        case(11) { return BidiClass::S; }
+        case(12) { return BidiClass::Ws; }
+        case(13) { return BidiClass::On; }
+        case(14) { return BidiClass::Lre; }
+        case(15) { return BidiClass::Lro; }
+        case(16) { return BidiClass::Rle; }
+        case(17) { return BidiClass::Rlo; }
+        case(18) { return BidiClass::Pdf; }
+        case(19) { return BidiClass::Lri; }
+        case(20) { return BidiClass::Rli; }
+        case(21) { return BidiClass::Fsi; }
+        case(22) { return BidiClass::Pdi; }
+        * { return BidiClass::L; }
+    };
+};
+
+fun[exp] bidi_mirror(cp: u32): opt[u32] = {
+    var m: int = tables::bidi_mirror_lookup(cp);
+    if (m < 0) { return nil; };
+    return scalar::to_u32(m);
+};
+
+fun[exp] is_bidi_mirrored(cp: u32): bol = {
+    return tables::bidi_mirror_lookup(cp) >= 0;
+};
+
+fun[exp] paragraph_dir(cps[bor]: vec[u32], base: BaseDir): Dir = {
+    when(base) {
+        is(BaseDir::Ltr) { return Dir::Ltr; }
+        is(BaseDir::Rtl) { return Dir::Rtl; }
+        is(BaseDir::Auto) {
+            var n: int = .len(cps);
+            var[mut] orig: vec[u8] = {};
+            orig.reserve(n);
+            var[mut] i: int = 0;
+            while (i < n) {
+                orig.push(bidi_class_u8(cps[i]));
+                i = i + 1;
+            };
+            if (scan_p2_p3([bor]orig, 0, n) == 1) { return Dir::Rtl; };
+            return Dir::Ltr;
+        }
+    };
+};
+
+// UAX #9 L2: Reorder contiguous level runs in [start, end_ex) into visual display order.
+fun[exp] reorder_line_levels(levels[bor]: vec[u8], start: int, end_ex: int): vec[BidiRun] = {
+    var n: int = .len(levels);
+    var[mut] s: int = start;
+    var[mut] e: int = end_ex;
+    if (s < 0) { s = 0; };
+    if (s > n) { s = n; };
+    if (e < s) { e = s; };
+    if (e > n) { e = n; };
+    var[mut] runs: vec[BidiRun] = {};
+    if (s >= e) { return runs; };
+
+    var[mut] max_lv: int = 0;
+    var[mut] min_odd: int = 128;
+    var[mut] i: int = s;
+    while (i < e) {
+        var lv: u8 = levels[i];
+        var lvi: int = .widen(lv);
+        if (lvi > max_lv) { max_lv = lvi; };
+        if ((lvi % 2) == 1 and lvi < min_odd) { min_odd = lvi; };
+        var r_start: int = i;
+        i = i + 1;
+        while (i < e and levels[i] == lv) {
+            i = i + 1;
+        };
+        var[mut] r_dir: Dir = Dir::Ltr;
+        if ((lvi % 2) == 1) { r_dir = Dir::Rtl; };
+        runs.push({ start = r_start, end_ex = i, level = lv, dir = r_dir });
+    };
+
+    var num_runs: int = .len(runs);
+    var[mut] lv_cur: int = max_lv;
+    while (lv_cur >= min_odd) {
+        var[mut] ri: int = 0;
+        while (ri < num_runs) {
+            if (scalar::from_u8(runs[ri].level) >= lv_cur) {
+                var r0: int = ri;
+                while (ri < num_runs and scalar::from_u8(runs[ri].level) >= lv_cur) {
+                    ri = ri + 1;
+                };
+                var[mut] lo: int = r0;
+                var[mut] hi: int = ri - 1;
+                while (lo < hi) {
+                    var tmp: BidiRun = runs[lo];
+                    runs[lo] = runs[hi];
+                    runs[hi] = tmp;
+                    lo = lo + 1;
+                    hi = hi - 1;
+                };
+            } else {
+                ri = ri + 1;
+            };
+        };
+        lv_cur = lv_cur - 1;
+    };
+    return runs;
+};
+
+fun has_bidi_triggers(orig[bor]: vec[u8], base: BaseDir): bol = {
+    when(base) {
+        is(BaseDir::Rtl) { return true; }
+        * {}
+    };
+    var n: int = .len(orig);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var c: u8 = orig[i];
+        if (c == BC_R or c == BC_AL or c == BC_AN or c >= BC_LRE) {
+            return true;
+        };
+        i = i + 1;
+    };
+    return false;
+};
+
+// Pure wrapper running resolve_iso_sequence and apply_l1 on local mutable levels.
+fun run_bidi_pipeline(
+    cps[bor]: vec[u32],
+    orig[bor]: vec[u8],
+    para_level: u8
+): vec[u8] = {
+    var st: ExplicitState = compute_explicit(orig, para_level);
+    var seqs: vec[IsoSeq] = build_iso_sequences(orig, [bor]st.levels, para_level);
+    var[mut] levels: vec[u8] = [mov]st.levels;
+    var num_seqs: int = .len(seqs);
+    var[mut] si: int = 0;
+    while (si < num_seqs) {
+        var seq_cur: IsoSeq = seqs[si];
+        var m: int = .len(seq_cur.indices);
+        if (m > 0) {
+            var[mut] t: vec[u8] = {};
+            t.reserve(m);
+            var[mut] i: int = 0;
+            while (i < m) {
+                t.push(st.cls[seq_cur.indices[i]]);
+                i = i + 1;
+            };
+
+            // W1
+            i = 0;
+            while (i < m) {
+                if (t[i] == BC_NSM) {
+                    if (i == 0) {
+                        t[i] = seq_cur.sos;
+                    } else {
+                        var pc: u8 = t[i - 1];
+                        if (is_isolate_init(pc) or pc == BC_PDI) { t[i] = BC_ON; }
+                        else { t[i] = pc; };
+                    };
+                };
+                i = i + 1;
+            };
+
+            // W2
+            var[mut] prev_strong: u8 = seq_cur.sos;
+            i = 0;
+            while (i < m) {
+                if (t[i] == BC_L or t[i] == BC_R or t[i] == BC_AL) { prev_strong = t[i]; }
+                else if (t[i] == BC_EN and prev_strong == BC_AL) { t[i] = BC_AN; };
+                i = i + 1;
+            };
+
+            // W3
+            i = 0;
+            while (i < m) {
+                if (t[i] == BC_AL) { t[i] = BC_R; };
+                i = i + 1;
+            };
+
+            // W4
+            i = 1;
+            while (i + 1 < m) {
+                if (t[i] == BC_ES and t[i - 1] == BC_EN and t[i + 1] == BC_EN) {
+                    t[i] = BC_EN;
+                } else if (t[i] == BC_CS) {
+                    if (t[i - 1] == BC_EN and t[i + 1] == BC_EN) { t[i] = BC_EN; }
+                    else if (t[i - 1] == BC_AN and t[i + 1] == BC_AN) { t[i] = BC_AN; };
+                };
+                i = i + 1;
+            };
+
+            // W5
+            i = 0;
+            while (i < m) {
+                if (t[i] == BC_ET) {
+                    var et_s: int = i;
+                    while (i < m and t[i] == BC_ET) { i = i + 1; };
+                    if ((et_s > 0 and t[et_s - 1] == BC_EN) or (i < m and t[i] == BC_EN)) {
+                        var[mut] k: int = et_s;
+                        while (k < i) { t[k] = BC_EN; k = k + 1; };
+                    };
+                } else {
+                    i = i + 1;
+                };
+            };
+
+            // W6
+            i = 0;
+            while (i < m) {
+                if (t[i] == BC_ES or t[i] == BC_ET or t[i] == BC_CS) { t[i] = BC_ON; };
+                i = i + 1;
+            };
+
+            // W7
+            prev_strong = seq_cur.sos;
+            i = 0;
+            while (i < m) {
+                if (t[i] == BC_L or t[i] == BC_R) { prev_strong = t[i]; }
+                else if (t[i] == BC_EN and prev_strong == BC_L) { t[i] = BC_L; };
+                i = i + 1;
+            };
+
+            // N0 (BD16 paired brackets)
+            var e_dir: u8 = dir_for_level(seq_cur.level);
+            var pairs: vec[BracketPair] = find_bracket_pairs(cps, [bor]seq_cur.indices, [bor]t);
+            var pn: int = .len(pairs);
+            var[mut] pi: int = 0;
+            while (pi < pn) {
+                var bp: BracketPair = pairs[pi];
+                var[mut] found_e: bol = false;
+                var[mut] found_o: bol = false;
+                var[mut] k: int = bp.open_pos + 1;
+                while (k < bp.close_pos) {
+                    if (is_strong_for_n0(t[k])) {
+                        if (strong_dir_n0(t[k]) == e_dir) { found_e = true; break; }
+                        else { found_o = true; };
+                    };
+                    k = k + 1;
+                };
+                var[mut] set_dir: u8 = 255;
+                if (found_e) {
+                    set_dir = e_dir;
+                } else if (found_o) {
+                    var[mut] ctx: u8 = seq_cur.sos;
+                    var[mut] b: int = bp.open_pos - 1;
+                    while (b >= 0) {
+                        if (is_strong_for_n0(t[b])) { ctx = strong_dir_n0(t[b]); break; };
+                        b = b - 1;
+                    };
+                    set_dir = ctx;
+                };
+                if (set_dir != 255) {
+                    t[bp.open_pos] = set_dir;
+                    t[bp.close_pos] = set_dir;
+                    var[mut] m1: int = bp.open_pos + 1;
+                    while (m1 < m and orig[seq_cur.indices[m1]] == BC_NSM) {
+                        t[m1] = set_dir;
+                        m1 = m1 + 1;
+                    };
+                    var[mut] m2: int = bp.close_pos + 1;
+                    while (m2 < m and orig[seq_cur.indices[m2]] == BC_NSM) {
+                        t[m2] = set_dir;
+                        m2 = m2 + 1;
+                    };
+                };
+                pi = pi + 1;
+            };
+
+            // N1 & N2
+            i = 0;
+            while (i < m) {
+                if (is_neutral_or_iso(t[i])) {
+                    var ni_s: int = i;
+                    while (i < m and is_neutral_or_iso(t[i])) { i = i + 1; };
+                    var[mut] ls: u8 = seq_cur.sos;
+                    if (ni_s > 0) { ls = strong_dir_n0(t[ni_s - 1]); };
+                    var[mut] ts: u8 = seq_cur.eos;
+                    if (i < m) { ts = strong_dir_n0(t[i]); };
+                    var[mut] chosen: u8 = e_dir;
+                    if (ls == ts) { chosen = ls; };
+                    var[mut] k: int = ni_s;
+                    while (k < i) { t[k] = chosen; k = k + 1; };
+                } else {
+                    i = i + 1;
+                };
+            };
+
+            // I1 & I2
+            var base_lv: int = .widen(seq_cur.level);
+            var is_odd: bol = (base_lv % 2) == 1;
+            i = 0;
+            while (i < m) {
+                var idx: int = seq_cur.indices[i];
+                var tc: u8 = t[i];
+                var[mut] lv: int = base_lv;
+                if (not is_odd) {
+                    if (tc == BC_R) { lv = base_lv + 1; }
+                    else if (tc == BC_AN or tc == BC_EN) { lv = base_lv + 2; };
+                } else {
+                    if (tc == BC_L or tc == BC_EN or tc == BC_AN) { lv = base_lv + 1; };
+                };
+                levels[idx] = scalar::to_u8(lv);
+                i = i + 1;
+            };
+        };
+        si = si + 1;
+    };
+
+    // UAX #9 Section 5.2: Assign X9-removed formatting characters the preceding resolved level.
+    var n: int = .len(orig);
+    var[mut] last_lv: u8 = para_level;
+    var[mut] xi: int = 0;
+    while (xi < n) {
+        if (is_x9_removed(orig[xi])) {
+            levels[xi] = last_lv;
+        } else {
+            last_lv = levels[xi];
+        };
+        xi = xi + 1;
+    };
+
+    // L1: Trailing whitespace & isolate reset.
+    var[mut] li: int = 0;
+    while (li < n) {
+        var c: u8 = orig[li];
+        if (c == BC_B or c == BC_S) {
+            levels[li] = para_level;
+            var[mut] lj: int = li - 1;
+            while (lj >= 0 and is_l1_resettable(orig[lj])) {
+                levels[lj] = para_level;
+                lj = lj - 1;
+            };
+        };
+        li = li + 1;
+    };
+    var[mut] lk: int = n - 1;
+    while (lk >= 0 and is_l1_resettable(orig[lk])) {
+        levels[lk] = para_level;
+        lk = lk - 1;
+    };
+    return levels;
+};
+
+fun[exp] resolve_cps(cps[bor]: vec[u32], base: BaseDir): BidiInfo = {
+    var n: int = .len(cps);
+    if (n == 0) {
+        var[mut] bd: Dir = Dir::Ltr;
+        var[mut] bl: u8 = 0;
+        when(base) {
+            is(BaseDir::Rtl) { bd = Dir::Rtl; bl = 1; }
+            * {}
+        };
+        return { base_dir = bd, base_level = bl, has_rtl = false, levels = {}, runs = {} };
+    };
+    var[mut] orig: vec[u8] = {};
+    orig.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        orig.push(bidi_class_u8(cps[i]));
+        i = i + 1;
+    };
+
+    // Pure-LTR fast-path.
+    if (not has_bidi_triggers([bor]orig, base)) {
+        var[mut] zeros: vec[u8] = {};
+        zeros.reserve(n);
+        i = 0;
+        while (i < n) { zeros.push(0); i = i + 1; };
+        var[mut] fast_runs: vec[BidiRun] = {};
+        fast_runs.push({ start = 0, end_ex = n, level = 0, dir = Dir::Ltr });
+        return { base_dir = Dir::Ltr, base_level = 0, has_rtl = false, levels = [mov]zeros, runs = [mov]fast_runs };
+    };
+
+    var[mut] para_lv: u8 = 0;
+    when(base) {
+        is(BaseDir::Ltr) { para_lv = 0; }
+        is(BaseDir::Rtl) { para_lv = 1; }
+        is(BaseDir::Auto) { para_lv = scan_p2_p3([bor]orig, 0, n); }
+    };
+    var[mut] bdir: Dir = Dir::Ltr;
+    if (para_lv == 1) { bdir = Dir::Rtl; };
+
+    var levels: vec[u8] = run_bidi_pipeline(cps, [bor]orig, para_lv);
+    var[mut] has_rtl: bol = para_lv == 1;
+    i = 0;
+    while (i < n and not has_rtl) {
+        if ((scalar::from_u8(levels[i]) % 2) == 1) { has_rtl = true; };
+        i = i + 1;
+    };
+    var runs: vec[BidiRun] = reorder_line_levels([bor]levels, 0, n);
+    return {
+        base_dir = bdir,
+        base_level = para_lv,
+        has_rtl = has_rtl,
+        levels = [mov]levels,
+        runs = [mov]runs,
+    };
+};
+
+fun[exp] resolve_str(text: str, base: BaseDir): BidiInfo = {
+    var cps: vec[u32] = utf8::decode_str(text);
+    return resolve_cps([bor]cps, base);
+};
+
+fun[exp] resolve_runs_cps(cps[bor]: vec[u32], base: BaseDir): vec[BidiRun] = {
+    var info: BidiInfo = resolve_cps(cps, base);
+    return info.runs;
+};
+
+// Reorder codepoints visually according to UAX #9 L2 and apply L4 glyph mirroring on RTL runs.
+fun[exp] visual_reorder_str(text: str, base: BaseDir): str = {
+    var cps: vec[u32] = utf8::decode_str(text);
+    var info: BidiInfo = resolve_cps([bor]cps, base);
+    if (not info.has_rtl) { return text; };
+    var[mut] out: vec[u32] = {};
+    out.reserve(.len(cps));
+    var nr: int = .len(info.runs);
+    var[mut] ri: int = 0;
+    while (ri < nr) {
+        var r: BidiRun = info.runs[ri];
+        when(r.dir) {
+            is(Dir::Rtl) {
+                var[mut] k: int = r.end_ex - 1;
+                while (k >= r.start) {
+                    var cp: u32 = cps[k];
+                    if (not is_x9_removed(bidi_class_u8(cp))) {
+                        var m_opt: opt[u32] = bidi_mirror(cp);
+                        when(m_opt) {
+                            on(m) { out.push(m); }
+                            * { out.push(cp); }
+                        };
+                    };
+                    k = k - 1;
+                };
+            }
+            is(Dir::Ltr) {
+                var[mut] k: int = r.start;
+                while (k < r.end_ex) {
+                    var cp: u32 = cps[k];
+                    if (not is_x9_removed(bidi_class_u8(cp))) {
+                        out.push(cp);
+                    };
+                    k = k + 1;
+                };
+            }
+        };
+        ri = ri + 1;
+    };
+    return utf8::encode_cps([bor]out);
+};

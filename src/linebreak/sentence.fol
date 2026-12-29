@@ -1,0 +1,193 @@
+// UAX #29 Unicode 16.0.0 Sentence Boundary segmentation (SB1-SB12).
+
+con SB_OTHER: u8 = 0;
+con SB_ATERM: u8 = 1;
+con SB_CLOSE: u8 = 2;
+con SB_CR: u8 = 3;
+con SB_EXTEND: u8 = 4;
+con SB_FORMAT: u8 = 5;
+con SB_LF: u8 = 6;
+con SB_LOWER: u8 = 7;
+con SB_NUMERIC: u8 = 8;
+con SB_OLETTER: u8 = 9;
+con SB_SCONTINUE: u8 = 10;
+con SB_SEP: u8 = 11;
+con SB_SP: u8 = 12;
+con SB_STERM: u8 = 13;
+con SB_UPPER: u8 = 14;
+
+fun sb_is_parasep(c: u8): bol = {
+    return c == SB_SEP or c == SB_CR or c == SB_LF;
+};
+
+fun sb_is_saterm(c: u8): bol = {
+    return c == SB_STERM or c == SB_ATERM;
+};
+
+fun sb_is_ignorable(c: u8): bol = {
+    return c == SB_EXTEND or c == SB_FORMAT;
+};
+
+fun sb_is_sb8_stopper(c: u8): bol = {
+    return c == SB_OLETTER or c == SB_UPPER or c == SB_LOWER or sb_is_parasep(c) or sb_is_saterm(c);
+};
+
+// Return sentence-break flags for each boundary i in 1..n-1 (`true` = break before index i).
+fun[exp] sentence_breaks_cps(cps[bor]: vec[u32]): vec[bol] = {
+    var n: int = .len(cps);
+    var[mut] brk: vec[bol] = {};
+    if (n <= 1) { return brk; };
+    brk.reserve(n - 1);
+
+    var[mut] raw: vec[u8] = {};
+    raw.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        raw.push(tables::sb_class_id(cps[i]));
+        i = i + 1;
+    };
+
+    // Build SB5 filtered base array skipping absorbed Extend/Format.
+    var[mut] b_cls: vec[u8] = {};
+    var[mut] raw_to_base: vec[int] = {};
+    var[mut] absorbed: vec[bol] = {};
+    b_cls.reserve(n);
+    raw_to_base.reserve(n);
+    absorbed.reserve(n);
+
+    i = 0;
+    while (i < n) {
+        var c: u8 = raw[i];
+        var is_abs: bol = sb_is_ignorable(c) and i > 0 and not sb_is_parasep(raw[i - 1]);
+        absorbed.push(is_abs);
+        if (not is_abs) {
+            raw_to_base.push(.len(b_cls));
+            b_cls.push(c);
+        } else {
+            raw_to_base.push(.len(b_cls) - 1);
+        };
+        i = i + 1;
+    };
+    var m: int = .len(b_cls);
+
+    i = 1;
+    while (i < n) {
+        var p_raw: u8 = raw[i - 1];
+        var c_raw: u8 = raw[i];
+        var[mut] do_break: bol = false;
+
+        if (p_raw == SB_CR and c_raw == SB_LF) {
+            // SB3
+            do_break = false;
+        } else if (sb_is_parasep(p_raw)) {
+            // SB4
+            do_break = true;
+        } else if (absorbed[i]) {
+            // SB5
+            do_break = false;
+        } else {
+            var bi: int = raw_to_base[i];
+            var prev: u8 = b_cls[bi - 1];
+            var cur: u8 = b_cls[bi];
+
+            if (prev == SB_ATERM and cur == SB_NUMERIC) {
+                // SB6
+                do_break = false;
+            } else if (prev == SB_ATERM and cur == SB_UPPER
+                and bi >= 2 and (b_cls[bi - 2] == SB_UPPER or b_cls[bi - 2] == SB_LOWER)) {
+                // SB7
+                do_break = false;
+            } else {
+                // Locate SATerm before optional Close* Sp* (for SB8, SB8a, SB9, SB10, SB11).
+                var[mut] k: int = bi - 1;
+                var[mut] saw_sp: bol = false;
+                while (k >= 0 and b_cls[k] == SB_SP) {
+                    saw_sp = true;
+                    k = k - 1;
+                };
+                while (k >= 0 and b_cls[k] == SB_CLOSE) {
+                    k = k - 1;
+                };
+                var has_saterm: bol = k >= 0 and sb_is_saterm(b_cls[k]);
+                var has_aterm: bol = k >= 0 and b_cls[k] == SB_ATERM;
+
+                if (has_aterm) {
+                    // SB8: ATerm Close* Sp* x (¬(OLetter|Upper|Lower|ParaSep|SATerm))* Lower
+                    var[mut] f: int = bi;
+                    while (f < m and not sb_is_sb8_stopper(b_cls[f])) {
+                        f = f + 1;
+                    };
+                    if (f < m and b_cls[f] == SB_LOWER) {
+                        do_break = false;
+                    } else if (cur == SB_SCONTINUE or sb_is_saterm(cur)) {
+                        // SB8a
+                        do_break = false;
+                    } else if (not saw_sp and (cur == SB_CLOSE or cur == SB_SP or sb_is_parasep(cur))) {
+                        // SB9
+                        do_break = false;
+                    } else if (cur == SB_SP or sb_is_parasep(cur)) {
+                        // SB10
+                        do_break = false;
+                    } else {
+                        // SB11
+                        do_break = true;
+                    };
+                } else if (has_saterm) {
+                    if (cur == SB_SCONTINUE or sb_is_saterm(cur)) {
+                        // SB8a
+                        do_break = false;
+                    } else if (not saw_sp and (cur == SB_CLOSE or cur == SB_SP or sb_is_parasep(cur))) {
+                        // SB9
+                        do_break = false;
+                    } else if (cur == SB_SP or sb_is_parasep(cur)) {
+                        // SB10
+                        do_break = false;
+                    } else {
+                        // SB11
+                        do_break = true;
+                    };
+                } else {
+                    // SB12: Any x Any
+                    do_break = false;
+                };
+            };
+        };
+        brk.push(do_break);
+        i = i + 1;
+    };
+    return brk;
+};
+
+fun[exp] sentence_boundaries(text: str): vec[TextSpan] = {
+    var raw: vec[u8] = .str_bytes(text);
+    var n_bytes: int = .len(raw);
+    var[mut] out: vec[TextSpan] = {};
+    if (n_bytes == 0) { return out; };
+
+    var[mut] cps: vec[u32] = {};
+    var[mut] starts: vec[int] = {};
+    cps.reserve(n_bytes);
+    starts.reserve(n_bytes + 1);
+    var[mut] pos: int = 0;
+    while (pos < n_bytes) {
+        starts.push(pos);
+        var step: utf8::Utf8Step = utf8::decode_at([bor]raw, pos);
+        cps.push(step.cp);
+        if (step.len <= 0) { pos = pos + 1; } else { pos = pos + step.len; };
+    };
+    starts.push(n_bytes);
+
+    var n: int = .len(cps);
+    var brk: vec[bol] = sentence_breaks_cps([bor]cps);
+    var[mut] seg_start: int = 0;
+    var[mut] i: int = 1;
+    while (i < n) {
+        if (brk[i - 1]) {
+            out.push({ start = starts[seg_start], end_ex = starts[i], is_word = true });
+            seg_start = i;
+        };
+        i = i + 1;
+    };
+    out.push({ start = starts[seg_start], end_ex = starts[n], is_word = true });
+    return out;
+};

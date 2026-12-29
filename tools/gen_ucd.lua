@@ -1206,6 +1206,261 @@ local function gen_norm()
   ))
 end
 
+-- Phase 5: UAX #9 Bidi_Class 3-stage trie + BidiBrackets + BidiMirroring.
+local function gen_bidi()
+  local BC_MAP = {
+    L = 0, R = 1, AL = 2, EN = 3, ES = 4, ET = 5, AN = 6, CS = 7, NSM = 8, BN = 9,
+    B = 10, S = 11, WS = 12, ON = 13,
+    LRE = 14, LRO = 15, RLE = 16, RLO = 17, PDF = 18,
+    LRI = 19, RLI = 20, FSI = 21, PDI = 22,
+  }
+  local LONG_BC_MAP = {
+    Left_To_Right = 0, Right_To_Left = 1, Arabic_Letter = 2,
+    European_Number = 3, European_Separator = 4, European_Terminator = 5,
+    Arabic_Number = 6, Common_Separator = 7, Nonspacing_Mark = 8,
+    Boundary_Neutral = 9, Paragraph_Separator = 10, Segment_Separator = 11,
+    White_Space = 12, Other_Neutral = 13,
+  }
+
+  local bc = {}
+  -- Apply @missing default ranges first (in order), then explicit ranges.
+  for _, raw in ipairs(read_lines("extracted/DerivedBidiClass.txt")) do
+    local range_s, val_s = raw:match("^#%s*@missing:%s*([0-9A-Fa-f%.]+)%s*;%s*([%w_]+)")
+    if range_s and val_s then
+      local id = assert(LONG_BC_MAP[val_s] or BC_MAP[val_s], "unknown @missing BidiClass: " .. val_s)
+      if id ~= 0 then
+        local lo_s, hi_s = range_s:match("^([0-9A-Fa-f]+)%.%.([0-9A-Fa-f]+)$")
+        local lo = tonumber(lo_s or range_s, 16)
+        local hi = tonumber(hi_s or range_s, 16)
+        for c = lo, hi do bc[c] = id end
+      end
+    end
+  end
+  parse_ranges("extracted/DerivedBidiClass.txt", function(lo, hi, val)
+    local id = assert(BC_MAP[val], "unknown BidiClass: " .. val)
+    for c = lo, hi do bc[c] = id end
+  end)
+
+  local function is_nonchar(c)
+    local lo = c & 0xFFFF
+    return lo == 0xFFFE or lo == 0xFFFF
+  end
+  for c = 0x40000, 0xDFFFF do
+    local want = is_nonchar(c) and 9 or 0
+    assert((bc[c] or 0) == want, "unexpected BidiClass in planes 4..13 at " .. tostring(c))
+  end
+  for c = 0xF0000, 0x10FFFF do
+    local want = is_nonchar(c) and 9 or 0
+    assert((bc[c] or 0) == want, "unexpected BidiClass in planes 15..16 at " .. tostring(c))
+  end
+
+  local s1, s2, s3, sb_count, blk_count = build_trie3(function(cp)
+    return bc[cp] or 0
+  end, 1)
+
+  -- BidiBrackets.txt (sorted 7-byte records: cp:3, pair:3, kind:1 where 1=open, 2=close).
+  local brackets = {}
+  for _, raw in ipairs(read_lines("BidiBrackets.txt")) do
+    local line = raw:gsub("#.*$", "")
+    local cp_s, pair_s, kind_s = line:match("^%s*([0-9A-Fa-f]+)%s*;%s*([0-9A-Fa-f]+)%s*;%s*([oc])")
+    if cp_s and pair_s and kind_s then
+      local cp = tonumber(cp_s, 16)
+      local pr = tonumber(pair_s, 16)
+      assert(cp < 753571 and pr < 753571)
+      brackets[#brackets + 1] = { cp = cp, pr = pr, k = (kind_s == "o") and 1 or 2 }
+    end
+  end
+  table.sort(brackets, function(a, b) return a.cp < b.cp end)
+  local brk_parts = {}
+  for idx, b in ipairs(brackets) do
+    brk_parts[idx] = enc3(b.cp) .. enc3(b.pr) .. enc1(b.k)
+  end
+  local brk_s = table.concat(brk_parts)
+
+  -- BidiMirroring.txt (sorted 6-byte records: cp:3, mirror:3).
+  local mirrors = {}
+  for _, raw in ipairs(read_lines("BidiMirroring.txt")) do
+    local line = raw:gsub("#.*$", "")
+    local cp_s, mir_s = line:match("^%s*([0-9A-Fa-f]+)%s*;%s*([0-9A-Fa-f]+)")
+    if cp_s and mir_s then
+      local cp = tonumber(cp_s, 16)
+      local mr = tonumber(mir_s, 16)
+      assert(cp < 753571 and mr < 753571)
+      mirrors[#mirrors + 1] = { cp = cp, mr = mr }
+    end
+  end
+  table.sort(mirrors, function(a, b) return a.cp < b.cp end)
+  local mir_parts = {}
+  for idx, m in ipairs(mirrors) do
+    mir_parts[idx] = enc3(m.cp) .. enc3(m.mr)
+  end
+  local mir_s = table.concat(mir_parts)
+
+  local total_bytes = #s1 + #s2 + #s3 + #brk_s + #mir_s
+  local out = {
+    ("// Generated from Unicode %s UCD (sb=%d, blk=%d, brackets=%d, mirrors=%d, bytes=%d)."):format(
+      manifest.version, sb_count, blk_count, #brackets, #mirrors, total_bytes
+    ),
+    "",
+    emit_str_const("BIDI_S1", s1),
+    emit_str_const("BIDI_S2", s2),
+    emit_str_const("BIDI_S3", s3),
+    ("con[exp] BIDI_BRACKET_COUNT: int = %d;"):format(#brackets),
+    emit_str_const("BIDI_BRACKETS", brk_s),
+    ("con[exp] BIDI_MIRROR_COUNT: int = %d;"):format(#mirrors),
+    emit_str_const("BIDI_MIRRORS", mir_s),
+    "",
+    "fun[exp] bidi_class_id(cp: u32): int = {",
+    "    var cc: int = compact_cp(cp);",
+    "    if (cc < 0) {",
+    "        if (is_noncharacter(cp)) { return 9; };",
+    "        return 0;",
+    "    };",
+    "    return trie3_get1(BIDI_S1, BIDI_S2, BIDI_S3, cc);",
+    "};",
+    "",
+    "// Return packed (pair_cp << 2) | kind (1=open, 2=close), or 0 if not a Bidi bracket.",
+    "fun[exp] bidi_bracket_lookup(cp: u32): int = {",
+    "    var c: int = scalar::from_u32(cp);",
+    "    if (c >= 753571) { return 0; };",
+    "    var[mut] lo: int = 0;",
+    "    var[mut] hi: int = BIDI_BRACKET_COUNT - 1;",
+    "    while (lo <= hi) {",
+    "        var mid: int = lo + ((hi - lo) / 2);",
+    "        var base: int = mid * 7;",
+    "        var k: int = b91_3(BIDI_BRACKETS, base);",
+    "        if (c < k) { hi = mid - 1; }",
+    "        else if (c > k) { lo = mid + 1; }",
+    "        else { return .bit_or(.shl(b91_3(BIDI_BRACKETS, base + 3), 2), b91_1(BIDI_BRACKETS, base + 6)); };",
+    "    };",
+    "    return 0;",
+    "};",
+    "",
+    "fun[exp] bidi_mirror_lookup(cp: u32): int = {",
+    "    var c: int = scalar::from_u32(cp);",
+    "    if (c >= 753571) { return -1; };",
+    "    var[mut] lo: int = 0;",
+    "    var[mut] hi: int = BIDI_MIRROR_COUNT - 1;",
+    "    while (lo <= hi) {",
+    "        var mid: int = lo + ((hi - lo) / 2);",
+    "        var base: int = mid * 6;",
+    "        var k: int = b91_3(BIDI_MIRRORS, base);",
+    "        if (c < k) { hi = mid - 1; }",
+    "        else if (c > k) { lo = mid + 1; }",
+    "        else { return b91_3(BIDI_MIRRORS, base + 3); };",
+    "    };",
+    "    return -1;",
+    "};",
+    "",
+  }
+  write_fol(out_dir .. "/bidi_data.fol", table.concat(out, "\n"))
+  print(("  bidi_data.fol: sb=%d, blk=%d, brackets=%d, mirrors=%d (%.1f KiB)"):format(
+    sb_count, blk_count, #brackets, #mirrors, total_bytes / 1024
+  ))
+end
+
+-- Phase 5: UAX #14 LineBreak (48 classes) + UAX #29 WordBreak (19) + SentenceBreak (15).
+local function gen_break()
+  local LB_NAMES = {
+    "XX", "AI", "AK", "AL", "AP", "AS", "B2", "BA", "BB", "BK", "CB", "CJ",
+    "CL", "CM", "CP", "CR", "EB", "EM", "EX", "GL", "H2", "H3", "HL", "HY",
+    "ID", "IN", "IS", "JL", "JT", "JV", "LF", "NL", "NS", "NU", "OP", "PO",
+    "PR", "QU", "RI", "SA", "SG", "SP", "SY", "VF", "VI", "WJ", "ZW", "ZWJ",
+  }
+  local LB_MAP = {}
+  for idx, nm in ipairs(LB_NAMES) do LB_MAP[nm] = idx - 1 end
+
+  local lb = {}
+  -- Unassigned default ranges per LineBreak-16.0.0.txt header.
+  local id_defaults = {
+    { 0x3400, 0x4DBF }, { 0x4E00, 0x9FFF }, { 0xF900, 0xFAFF },
+    { 0x20000, 0x2FFFD }, { 0x30000, 0x3FFFD },
+    { 0x1F000, 0x1FAFF }, { 0x1FC00, 0x1FFFD },
+  }
+  for _, r in ipairs(id_defaults) do
+    for c = r[1], r[2] do lb[c] = LB_MAP["ID"] end
+  end
+  for c = 0x20A0, 0x20CF do lb[c] = LB_MAP["PR"] end
+  parse_ranges("LineBreak.txt", function(lo, hi, val)
+    local id = assert(LB_MAP[val], "unknown LB class: " .. val)
+    for c = lo, hi do lb[c] = id end
+  end)
+
+  for c = 0x40000, 0xDFFFF do assert((lb[c] or 0) == 0, "unexpected LB in planes 4..13") end
+  for c = 0xF0000, 0x10FFFF do assert((lb[c] or 0) == 0, "unexpected LB in planes 15..16") end
+
+  local lb_s1, lb_s2, lb_s3, lb_sb, lb_blk = build_trie3(function(cp) return lb[cp] or 0 end, 1)
+
+  local WB_MAP = {
+    Other = 0, ALetter = 1, CR = 2, Double_Quote = 3, Extend = 4, ExtendNumLet = 5,
+    Format = 6, Hebrew_Letter = 7, Katakana = 8, LF = 9, MidLetter = 10, MidNum = 11,
+    MidNumLet = 12, Newline = 13, Numeric = 14, Regional_Indicator = 15,
+    Single_Quote = 16, WSegSpace = 17, ZWJ = 18,
+  }
+  local wb = {}
+  parse_ranges("auxiliary/WordBreakProperty.txt", function(lo, hi, val)
+    local id = assert(WB_MAP[val], "unknown WB class: " .. val)
+    for c = lo, hi do wb[c] = id end
+  end)
+  for c = 0x40000, 0xDFFFF do assert((wb[c] or 0) == 0, "unexpected WB in planes 4..13") end
+  for c = 0xF0000, 0x10FFFF do assert((wb[c] or 0) == 0, "unexpected WB in planes 15..16") end
+  local wb_s1, wb_s2, wb_s3, wb_sb, wb_blk = build_trie3(function(cp) return wb[cp] or 0 end, 1)
+
+  local SB_MAP = {
+    Other = 0, ATerm = 1, Close = 2, CR = 3, Extend = 4, Format = 5, LF = 6,
+    Lower = 7, Numeric = 8, OLetter = 9, SContinue = 10, Sep = 11, Sp = 12,
+    STerm = 13, Upper = 14,
+  }
+  local sb = {}
+  parse_ranges("auxiliary/SentenceBreakProperty.txt", function(lo, hi, val)
+    local id = assert(SB_MAP[val], "unknown SB class: " .. val)
+    for c = lo, hi do sb[c] = id end
+  end)
+  for c = 0x40000, 0xDFFFF do assert((sb[c] or 0) == 0, "unexpected SB in planes 4..13") end
+  for c = 0xF0000, 0x10FFFF do assert((sb[c] or 0) == 0, "unexpected SB in planes 15..16") end
+  local sb_s1, sb_s2, sb_s3, sb_sb, sb_blk = build_trie3(function(cp) return sb[cp] or 0 end, 1)
+
+  local total_bytes = #lb_s1 + #lb_s2 + #lb_s3 + #wb_s1 + #wb_s2 + #wb_s3 + #sb_s1 + #sb_s2 + #sb_s3
+  local out = {
+    ("// Generated from Unicode %s UCD (lb_blk=%d, wb_blk=%d, sb_blk=%d, bytes=%d)."):format(
+      manifest.version, lb_blk, wb_blk, sb_blk, total_bytes
+    ),
+    "",
+    emit_str_const("LB_S1", lb_s1),
+    emit_str_const("LB_S2", lb_s2),
+    emit_str_const("LB_S3", lb_s3),
+    emit_str_const("WB_S1", wb_s1),
+    emit_str_const("WB_S2", wb_s2),
+    emit_str_const("WB_S3", wb_s3),
+    emit_str_const("SB_S1", sb_s1),
+    emit_str_const("SB_S2", sb_s2),
+    emit_str_const("SB_S3", sb_s3),
+    "",
+    "fun[exp] lb_class_id(cp: u32): u8 = {",
+    "    var cc: int = compact_cp(cp);",
+    "    if (cc < 0) { return 0; };",
+    "    return scalar::to_u8(trie3_get1(LB_S1, LB_S2, LB_S3, cc));",
+    "};",
+    "",
+    "fun[exp] wb_class_id(cp: u32): u8 = {",
+    "    var cc: int = compact_cp(cp);",
+    "    if (cc < 0) { return 0; };",
+    "    return scalar::to_u8(trie3_get1(WB_S1, WB_S2, WB_S3, cc));",
+    "};",
+    "",
+    "fun[exp] sb_class_id(cp: u32): u8 = {",
+    "    var cc: int = compact_cp(cp);",
+    "    if (cc < 0) { return 0; };",
+    "    return scalar::to_u8(trie3_get1(SB_S1, SB_S2, SB_S3, cc));",
+    "};",
+    "",
+  }
+  write_fol(out_dir .. "/break_data.fol", table.concat(out, "\n"))
+  print(("  break_data.fol: lb_blk=%d, wb_blk=%d, sb_blk=%d (%.1f KiB)"):format(
+    lb_blk, wb_blk, sb_blk, total_bytes / 1024
+  ))
+end
+
 ensure_ucd_files()
 print(("Verified %d Unicode %s UCD files in %s"):format(#manifest.files, manifest.version, ucd_dir))
 
@@ -1220,6 +1475,8 @@ local generators = {
   { name = "grapheme", fn = gen_grapheme },
   { name = "width", fn = gen_width },
   { name = "norm", fn = gen_norm },
+  { name = "bidi", fn = gen_bidi },
+  { name = "break", fn = gen_break },
 }
 
 local ran = 0

@@ -1,0 +1,229 @@
+// UAX #29 Unicode 16.0.0 Word Boundary segmentation (WB1-WB16).
+
+con WB_OTHER: u8 = 0;
+con WB_ALETTER: u8 = 1;
+con WB_CR: u8 = 2;
+con WB_DOUBLE_QUOTE: u8 = 3;
+con WB_EXTEND: u8 = 4;
+con WB_EXTEND_NUM_LET: u8 = 5;
+con WB_FORMAT: u8 = 6;
+con WB_HEBREW_LETTER: u8 = 7;
+con WB_KATAKANA: u8 = 8;
+con WB_LF: u8 = 9;
+con WB_MID_LETTER: u8 = 10;
+con WB_MID_NUM: u8 = 11;
+con WB_MID_NUM_LET: u8 = 12;
+con WB_NEWLINE: u8 = 13;
+con WB_NUMERIC: u8 = 14;
+con WB_RI: u8 = 15;
+con WB_SINGLE_QUOTE: u8 = 16;
+con WB_WSEG_SPACE: u8 = 17;
+con WB_ZWJ: u8 = 18;
+
+fun wb_is_newline_like(c: u8): bol = {
+    return c == WB_NEWLINE or c == WB_CR or c == WB_LF;
+};
+
+fun wb_is_ignorable(c: u8): bol = {
+    return c == WB_EXTEND or c == WB_FORMAT or c == WB_ZWJ;
+};
+
+fun wb_is_ahletter(c: u8): bol = {
+    return c == WB_ALETTER or c == WB_HEBREW_LETTER;
+};
+
+fun wb_is_mid_num_let_q(c: u8): bol = {
+    return c == WB_MID_NUM_LET or c == WB_SINGLE_QUOTE;
+};
+
+fun wb_is_word_cp(c: u8, cp: u32): bol = {
+    if (c == WB_ALETTER or c == WB_HEBREW_LETTER or c == WB_KATAKANA or c == WB_NUMERIC) {
+        return true;
+    };
+    return props::is_alphabetic(cp);
+};
+
+// Return word-break flags for each boundary i in 1..n-1 (`true` = break before index i).
+fun[exp] word_breaks_cps(cps[bor]: vec[u32]): vec[bol] = {
+    var n: int = .len(cps);
+    var[mut] brk: vec[bol] = {};
+    if (n <= 1) { return brk; };
+    brk.reserve(n - 1);
+
+    var[mut] raw: vec[u8] = {};
+    raw.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        raw.push(tables::wb_class_id(cps[i]));
+        i = i + 1;
+    };
+
+    // Build WB4 filtered base array skipping absorbed Extend/Format/ZWJ.
+    var[mut] b_cls: vec[u8] = {};
+    var[mut] b_cp: vec[u32] = {};
+    var[mut] raw_to_base: vec[int] = {};
+    var[mut] absorbed: vec[bol] = {};
+    b_cls.reserve(n);
+    b_cp.reserve(n);
+    raw_to_base.reserve(n);
+    absorbed.reserve(n);
+
+    i = 0;
+    while (i < n) {
+        var c: u8 = raw[i];
+        var is_abs: bol = wb_is_ignorable(c) and i > 0 and not wb_is_newline_like(raw[i - 1]);
+        absorbed.push(is_abs);
+        if (not is_abs) {
+            raw_to_base.push(.len(b_cls));
+            b_cls.push(c);
+            b_cp.push(cps[i]);
+        } else {
+            raw_to_base.push(.len(b_cls) - 1);
+        };
+        i = i + 1;
+    };
+    var m: int = .len(b_cls);
+
+    i = 1;
+    while (i < n) {
+        var p_raw: u8 = raw[i - 1];
+        var c_raw: u8 = raw[i];
+        var[mut] do_break: bol = true;
+
+        if (p_raw == WB_CR and c_raw == WB_LF) {
+            // WB3
+            do_break = false;
+        } else if (wb_is_newline_like(p_raw) or wb_is_newline_like(c_raw)) {
+            // WB3a, WB3b
+            do_break = true;
+        } else if (p_raw == WB_ZWJ and width::is_extended_pictographic(cps[i])) {
+            // WB3c
+            do_break = false;
+        } else if (p_raw == WB_WSEG_SPACE and c_raw == WB_WSEG_SPACE) {
+            // WB3d
+            do_break = false;
+        } else if (absorbed[i]) {
+            // WB4
+            do_break = false;
+        } else {
+            var bi: int = raw_to_base[i];
+            var prev: u8 = b_cls[bi - 1];
+            var cur: u8 = b_cls[bi];
+            if (wb_is_ahletter(prev) and wb_is_ahletter(cur)) {
+                // WB5
+                do_break = false;
+            } else if (wb_is_ahletter(prev) and (cur == WB_MID_LETTER or wb_is_mid_num_let_q(cur))
+                and bi + 1 < m and wb_is_ahletter(b_cls[bi + 1])) {
+                // WB6
+                do_break = false;
+            } else if ((prev == WB_MID_LETTER or wb_is_mid_num_let_q(prev)) and wb_is_ahletter(cur)
+                and bi >= 2 and wb_is_ahletter(b_cls[bi - 2])) {
+                // WB7
+                do_break = false;
+            } else if (prev == WB_HEBREW_LETTER and cur == WB_SINGLE_QUOTE) {
+                // WB7a
+                do_break = false;
+            } else if (prev == WB_HEBREW_LETTER and cur == WB_DOUBLE_QUOTE
+                and bi + 1 < m and b_cls[bi + 1] == WB_HEBREW_LETTER) {
+                // WB7b
+                do_break = false;
+            } else if (prev == WB_DOUBLE_QUOTE and cur == WB_HEBREW_LETTER
+                and bi >= 2 and b_cls[bi - 2] == WB_HEBREW_LETTER) {
+                // WB7c
+                do_break = false;
+            } else if (prev == WB_NUMERIC and cur == WB_NUMERIC) {
+                // WB8
+                do_break = false;
+            } else if (wb_is_ahletter(prev) and cur == WB_NUMERIC) {
+                // WB9
+                do_break = false;
+            } else if (prev == WB_NUMERIC and wb_is_ahletter(cur)) {
+                // WB10
+                do_break = false;
+            } else if ((prev == WB_MID_NUM or wb_is_mid_num_let_q(prev)) and cur == WB_NUMERIC
+                and bi >= 2 and b_cls[bi - 2] == WB_NUMERIC) {
+                // WB11
+                do_break = false;
+            } else if (prev == WB_NUMERIC and (cur == WB_MID_NUM or wb_is_mid_num_let_q(cur))
+                and bi + 1 < m and b_cls[bi + 1] == WB_NUMERIC) {
+                // WB12
+                do_break = false;
+            } else if (prev == WB_KATAKANA and cur == WB_KATAKANA) {
+                // WB13
+                do_break = false;
+            } else if ((wb_is_ahletter(prev) or prev == WB_NUMERIC or prev == WB_KATAKANA or prev == WB_EXTEND_NUM_LET)
+                and cur == WB_EXTEND_NUM_LET) {
+                // WB13a
+                do_break = false;
+            } else if (prev == WB_EXTEND_NUM_LET
+                and (wb_is_ahletter(cur) or cur == WB_NUMERIC or cur == WB_KATAKANA)) {
+                // WB13b
+                do_break = false;
+            } else if (prev == WB_RI and cur == WB_RI) {
+                // WB15 & WB16
+                var[mut] ri_cnt: int = 0;
+                var[mut] rk: int = bi - 1;
+                while (rk >= 0 and b_cls[rk] == WB_RI) {
+                    ri_cnt = ri_cnt + 1;
+                    rk = rk - 1;
+                };
+                if ((ri_cnt % 2) == 1) { do_break = false; };
+            };
+        };
+        brk.push(do_break);
+        i = i + 1;
+    };
+    return brk;
+};
+
+fun[exp] word_boundaries(text: str): vec[TextSpan] = {
+    var raw: vec[u8] = .str_bytes(text);
+    var n_bytes: int = .len(raw);
+    var[mut] out: vec[TextSpan] = {};
+    if (n_bytes == 0) { return out; };
+
+    var[mut] cps: vec[u32] = {};
+    var[mut] starts: vec[int] = {};
+    cps.reserve(n_bytes);
+    starts.reserve(n_bytes + 1);
+    var[mut] pos: int = 0;
+    while (pos < n_bytes) {
+        starts.push(pos);
+        var step: utf8::Utf8Step = utf8::decode_at([bor]raw, pos);
+        cps.push(step.cp);
+        if (step.len <= 0) { pos = pos + 1; } else { pos = pos + step.len; };
+    };
+    starts.push(n_bytes);
+
+    var n: int = .len(cps);
+    var brk: vec[bol] = word_breaks_cps([bor]cps);
+    var[mut] seg_start: int = 0;
+    var[mut] has_word: bol = wb_is_word_cp(tables::wb_class_id(cps[0]), cps[0]);
+    var[mut] i: int = 1;
+    while (i < n) {
+        if (brk[i - 1]) {
+            out.push({ start = starts[seg_start], end_ex = starts[i], is_word = has_word });
+            seg_start = i;
+            has_word = wb_is_word_cp(tables::wb_class_id(cps[i]), cps[i]);
+        } else if (not has_word) {
+            has_word = wb_is_word_cp(tables::wb_class_id(cps[i]), cps[i]);
+        };
+        i = i + 1;
+    };
+    out.push({ start = starts[seg_start], end_ex = starts[n], is_word = has_word });
+    return out;
+};
+
+fun[exp] words(text: str): vec[TextSpan] = {
+    var spans: vec[TextSpan] = word_boundaries(text);
+    var[mut] out: vec[TextSpan] = {};
+    var n: int = .len(spans);
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (spans[i].is_word) {
+            out.push(spans[i]);
+        };
+        i = i + 1;
+    };
+    return out;
+};

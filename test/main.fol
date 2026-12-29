@@ -20,6 +20,8 @@ pro[] main(): int = {
     bad = bad + run_grapheme();
     bad = bad + run_width_cat();
     bad = bad + run_norm();
+    bad = bad + run_bidi();
+    bad = bad + run_breaks();
     std::io::echo_str("failures: " + std::fmt::int_to_str(bad));
     return bad;
 };

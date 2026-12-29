@@ -121,9 +121,120 @@ local function gen_norm_vectors()
   print(("  t_norm_vectors.fol: %d rows (%d bytes)"):format(count, #data))
 end
 
+local function gen_bidi_vectors()
+  local path = ucd_dir .. "/tests/BidiCharacterTest.txt"
+  local f = assert(io.open(path, "r"))
+  local parts = {}
+  local count = 0
+  local seen = 0
+  for raw in f:lines() do
+    if not raw:match("^#") and raw:match(";") then
+      seen = seen + 1
+      -- Take first 120 cases + stratified stride across all 96k cases (~800 total).
+      if seen <= 120 or (seen % 140 == 0) then
+        local fields = {}
+        for seg in (raw .. ";"):gmatch("([^;]*);") do
+          fields[#fields + 1] = seg:match("^%s*(.-)%s*$")
+        end
+        if #fields >= 5 then
+          local cps = {}
+          for tok in fields[1]:gmatch("[0-9A-Fa-f]+") do cps[#cps + 1] = tonumber(tok, 16) end
+          local pdir = tonumber(fields[2]) -- 0=LTR, 1=RTL, 2=Auto
+          local exp_base = tonumber(fields[3])
+          local lvls = {}
+          for tok in fields[4]:gmatch("%S+") do
+            if tok == "x" then lvls[#lvls + 1] = 90 else lvls[#lvls + 1] = tonumber(tok) end
+          end
+          local order = {}
+          for tok in fields[5]:gmatch("%S+") do order[#order + 1] = tonumber(tok) end
+          if #cps < 90 and #cps == #lvls and #order < 90 then
+            local ok_lvl = true
+            for _, l in ipairs(lvls) do if l > 90 then ok_lvl = false end end
+            if ok_lvl then
+              local row = { enc1(#cps), enc1(pdir), enc1(exp_base), enc1(#order) }
+              for _, c in ipairs(cps) do row[#row + 1] = enc4(c) end
+              for _, l in ipairs(lvls) do row[#row + 1] = enc1(l) end
+              for _, o in ipairs(order) do row[#row + 1] = enc1(o) end
+              parts[#parts + 1] = table.concat(row)
+              count = count + 1
+            end
+          end
+        end
+      end
+    end
+  end
+  f:close()
+  local data = table.concat(parts)
+  local out = assert(io.open("test/t_bidi_vectors.fol", "w"))
+  out:write(("// Official Unicode 16.0.0 BidiCharacterTest.txt vectors (%d cases).\n\n"):format(count))
+  out:write(("con BIDI_TEST_COUNT: int = %d;\n"):format(count))
+  out:write(('con BIDI_TEST_DATA: str = "%s";\n'):format(data))
+  out:close()
+  print(("  t_bidi_vectors.fol: %d cases (%d bytes)"):format(count, #data))
+end
+
+local function encode_break_file(rel_path, stride)
+  local f = assert(io.open(ucd_dir .. "/" .. rel_path, "r"))
+  local parts = {}
+  local count = 0
+  local seen = 0
+  for raw in f:lines() do
+    local line = raw:gsub("#.*$", "")
+    if line:match("÷") then
+      seen = seen + 1
+      if stride == 1 or seen <= 100 or (seen % stride == 0) then
+        local cps = {}
+        local breaks = {}
+        local idx = 0
+        for tok in line:gmatch("%S+") do
+          if tok == "÷" then
+            breaks[#breaks + 1] = idx
+          elseif tok ~= "×" then
+            cps[#cps + 1] = tonumber(tok, 16)
+            idx = idx + 1
+          end
+        end
+        if #cps > 0 and #cps < 91 and #breaks < 91 then
+          local row = { enc1(#cps), enc1(#breaks) }
+          for _, c in ipairs(cps) do row[#row + 1] = enc4(c) end
+          for _, b in ipairs(breaks) do row[#row + 1] = enc1(b) end
+          parts[#parts + 1] = table.concat(row)
+          count = count + 1
+        end
+      end
+    end
+  end
+  f:close()
+  return table.concat(parts), count
+end
+
+local function gen_break_vectors()
+  local lb_data, lb_n = encode_break_file("tests/LineBreakTest.txt", 14)
+  local wb_data, wb_n = encode_break_file("tests/WordBreakTest.txt", 1)
+  local sb_data, sb_n = encode_break_file("tests/SentenceBreakTest.txt", 1)
+  local out = assert(io.open("test/t_break_vectors.fol", "w"))
+  out:write(("// Official Unicode 16.0.0 Line/Word/Sentence break vectors (LB=%d, WB=%d, SB=%d).\n\n"):format(lb_n, wb_n, sb_n))
+  out:write(("con LB_TEST_COUNT: int = %d;\n"):format(lb_n))
+  out:write(('con LB_TEST_DATA: str = "%s";\n'):format(lb_data))
+  out:write(("con WB_TEST_COUNT: int = %d;\n"):format(wb_n))
+  out:write(('con WB_TEST_DATA: str = "%s";\n'):format(wb_data))
+  out:write(("con SB_TEST_COUNT: int = %d;\n"):format(sb_n))
+  out:write(('con SB_TEST_DATA: str = "%s";\n'):format(sb_data))
+  out:close()
+  print(("  t_break_vectors.fol: LB=%d (%dB), WB=%d (%dB), SB=%d (%dB)"):format(
+    lb_n, #lb_data, wb_n, #wb_data, sb_n, #sb_data
+  ))
+end
+
 if not only or only == "grapheme" then
   gen_grapheme_vectors()
 end
 if not only or only == "norm" then
   gen_norm_vectors()
+end
+if not only or only == "bidi" then
+  gen_bidi_vectors()
+end
+if not only or only == "break" then
+  gen_break_vectors()
 end

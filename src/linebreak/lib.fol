@@ -1,0 +1,559 @@
+// UAX #14 Unicode 16.0.0 Line Breaking (LB1-LB31) and iterator API.
+
+use std: pkg = {"std"};
+use scalar: loc = {"../scalar"};
+use utf8: loc = {"../utf8"};
+use tables: loc = {"../tables"};
+use props: loc = {"../props"};
+use width: loc = {"../width"};
+
+con[exp] LB_XX: u8 = 0;
+con[exp] LB_AI: u8 = 1;
+con[exp] LB_AK: u8 = 2;
+con[exp] LB_AL: u8 = 3;
+con[exp] LB_AP: u8 = 4;
+con[exp] LB_AS: u8 = 5;
+con[exp] LB_B2: u8 = 6;
+con[exp] LB_BA: u8 = 7;
+con[exp] LB_BB: u8 = 8;
+con[exp] LB_BK: u8 = 9;
+con[exp] LB_CB: u8 = 10;
+con[exp] LB_CJ: u8 = 11;
+con[exp] LB_CL: u8 = 12;
+con[exp] LB_CM: u8 = 13;
+con[exp] LB_CP: u8 = 14;
+con[exp] LB_CR: u8 = 15;
+con[exp] LB_EB: u8 = 16;
+con[exp] LB_EM: u8 = 17;
+con[exp] LB_EX: u8 = 18;
+con[exp] LB_GL: u8 = 19;
+con[exp] LB_H2: u8 = 20;
+con[exp] LB_H3: u8 = 21;
+con[exp] LB_HL: u8 = 22;
+con[exp] LB_HY: u8 = 23;
+con[exp] LB_ID: u8 = 24;
+con[exp] LB_IN: u8 = 25;
+con[exp] LB_IS: u8 = 26;
+con[exp] LB_JL: u8 = 27;
+con[exp] LB_JT: u8 = 28;
+con[exp] LB_JV: u8 = 29;
+con[exp] LB_LF: u8 = 30;
+con[exp] LB_NL: u8 = 31;
+con[exp] LB_NS: u8 = 32;
+con[exp] LB_NU: u8 = 33;
+con[exp] LB_OP: u8 = 34;
+con[exp] LB_PO: u8 = 35;
+con[exp] LB_PR: u8 = 36;
+con[exp] LB_QU: u8 = 37;
+con[exp] LB_RI: u8 = 38;
+con[exp] LB_SA: u8 = 39;
+con[exp] LB_SG: u8 = 40;
+con[exp] LB_SP: u8 = 41;
+con[exp] LB_SY: u8 = 42;
+con[exp] LB_VF: u8 = 43;
+con[exp] LB_VI: u8 = 44;
+con[exp] LB_WJ: u8 = 45;
+con[exp] LB_ZW: u8 = 46;
+con[exp] LB_ZWJ: u8 = 47;
+
+typ[exp] BreakKind: ent = {
+    con Prohibited;
+    con Allowed;
+    con Mandatory;
+};
+
+typ[exp] BreakOpportunity: rec = {
+    byte_offset: int,
+    cp_index: int,
+    kind: BreakKind,
+};
+
+typ[exp] TextSpan: rec = {
+    start: int,
+    end_ex: int,
+    is_word: bol,
+};
+
+typ[exp] LineBreakIter: rec = {
+    opps: vec[BreakOpportunity],
+    pos: int,
+};
+
+fun[exp] lb_class(cp: u32): u8 = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) {
+        if ((c >= 65 and c <= 90) or (c >= 97 and c <= 122)) { return LB_AL; };
+        if (c >= 48 and c <= 57) { return LB_NU; };
+        if (c == 32) { return LB_SP; };
+        if (c == 10) { return LB_LF; };
+        if (c == 13) { return LB_CR; };
+    };
+    return tables::lb_class_id(cp);
+};
+
+fun[exp] lb_class_name(cls: u8): str = {
+    when(scalar::from_u8(cls)) {
+        case(0) { return "XX"; }
+        case(1) { return "AI"; }
+        case(2) { return "AK"; }
+        case(3) { return "AL"; }
+        case(4) { return "AP"; }
+        case(5) { return "AS"; }
+        case(6) { return "B2"; }
+        case(7) { return "BA"; }
+        case(8) { return "BB"; }
+        case(9) { return "BK"; }
+        case(10) { return "CB"; }
+        case(11) { return "CJ"; }
+        case(12) { return "CL"; }
+        case(13) { return "CM"; }
+        case(14) { return "CP"; }
+        case(15) { return "CR"; }
+        case(16) { return "EB"; }
+        case(17) { return "EM"; }
+        case(18) { return "EX"; }
+        case(19) { return "GL"; }
+        case(20) { return "H2"; }
+        case(21) { return "H3"; }
+        case(22) { return "HL"; }
+        case(23) { return "HY"; }
+        case(24) { return "ID"; }
+        case(25) { return "IN"; }
+        case(26) { return "IS"; }
+        case(27) { return "JL"; }
+        case(28) { return "JT"; }
+        case(29) { return "JV"; }
+        case(30) { return "LF"; }
+        case(31) { return "NL"; }
+        case(32) { return "NS"; }
+        case(33) { return "NU"; }
+        case(34) { return "OP"; }
+        case(35) { return "PO"; }
+        case(36) { return "PR"; }
+        case(37) { return "QU"; }
+        case(38) { return "RI"; }
+        case(39) { return "SA"; }
+        case(40) { return "SG"; }
+        case(41) { return "SP"; }
+        case(42) { return "SY"; }
+        case(43) { return "VF"; }
+        case(44) { return "VI"; }
+        case(45) { return "WJ"; }
+        case(46) { return "ZW"; }
+        case(47) { return "ZWJ"; }
+        * { return "XX"; }
+    };
+};
+
+// LB1 class resolution.
+fun resolve_lb1(cp: u32): u8 = {
+    var c: u8 = lb_class(cp);
+    if (c == LB_AI or c == LB_SG or c == LB_XX) { return LB_AL; };
+    if (c == LB_CJ) { return LB_NS; };
+    if (c == LB_SA) {
+        when(props::general_category(cp)) {
+            is(props::Gc::Mn) { return LB_CM; }
+            is(props::Gc::Mc) { return LB_CM; }
+            * { return LB_AL; }
+        };
+    };
+    return c;
+};
+
+fun is_lb9_blocker(c: u8): bol = {
+    return c == LB_BK or c == LB_CR or c == LB_LF or c == LB_NL or c == LB_SP or c == LB_ZW;
+};
+
+fun is_pi(cp: u32): bol = {
+    when(props::general_category(cp)) {
+        is(props::Gc::Pi) { return true; }
+        * { return false; }
+    };
+};
+
+fun is_pf(cp: u32): bol = {
+    when(props::general_category(cp)) {
+        is(props::Gc::Pf) { return true; }
+        * { return false; }
+    };
+};
+
+fun is_cn(cp: u32): bol = {
+    when(props::general_category(cp)) {
+        is(props::Gc::Cn) { return true; }
+        * { return false; }
+    };
+};
+
+fun is_east_asian_fwh(cp: u32): bol = {
+    when(width::eaw_class(cp)) {
+        is(width::EawClass::Fullwidth) { return true; }
+        is(width::EawClass::Wide) { return true; }
+        is(width::EawClass::Halfwidth) { return true; }
+        * { return false; }
+    };
+};
+
+fun is_aksara_base(c: u8, cp: u32): bol = {
+    return c == LB_AK or c == LB_AS or cp == 9676;
+};
+
+fun is_aksara_or_circle(c: u8, cp: u32): bol = {
+    return c == LB_AK or cp == 9676;
+};
+
+fun is_lb15a_before(c: u8): bol = {
+    return c == LB_BK or c == LB_CR or c == LB_LF or c == LB_NL
+    or c == LB_OP or c == LB_QU or c == LB_GL or c == LB_SP or c == LB_ZW;
+};
+
+fun is_lb15b_after(c: u8): bol = {
+    return c == LB_SP or c == LB_GL or c == LB_WJ or c == LB_CL or c == LB_QU
+    or c == LB_CP or c == LB_EX or c == LB_IS or c == LB_SY
+    or c == LB_BK or c == LB_CR or c == LB_LF or c == LB_NL or c == LB_ZW;
+};
+
+fun is_lb20a_before(c: u8): bol = {
+    return c == LB_BK or c == LB_CR or c == LB_LF or c == LB_NL
+    or c == LB_SP or c == LB_ZW or c == LB_CB or c == LB_GL;
+};
+
+// Evaluate UAX #14 LB11-LB31 between base[bi - 1] and base[bi] (after LB9/LB10 filtering).
+fun eval_lb11_31(
+    b_cls[bor]: vec[u8],
+    b_cp[bor]: vec[u32],
+    bi: int
+): BreakKind = {
+    var m: int = .len(b_cls);
+    var prev: u8 = b_cls[bi - 1];
+    var prev_cp: u32 = b_cp[bi - 1];
+    var cur: u8 = b_cls[bi];
+    var cur_cp: u32 = b_cp[bi];
+
+    // LB11: x WJ, WJ x
+    if (cur == LB_WJ or prev == LB_WJ) { return BreakKind::Prohibited; };
+
+    // LB12: GL x
+    if (prev == LB_GL) { return BreakKind::Prohibited; };
+
+    // LB12a: [^SP BA HY HH] x GL (U+2010 HYPHEN has class BA)
+    if (cur == LB_GL and prev != LB_SP and prev != LB_BA and prev != LB_HY) {
+        return BreakKind::Prohibited;
+    };
+
+    // LB13: x CL, x CP, x EX, x SY
+    if (cur == LB_CL or cur == LB_CP or cur == LB_EX or cur == LB_SY) {
+        return BreakKind::Prohibited;
+    };
+
+    // Find last non-SP base index before `bi`.
+    var[mut] nsp: int = bi - 1;
+    while (nsp >= 0 and b_cls[nsp] == LB_SP) {
+        nsp = nsp - 1;
+    };
+
+    // LB14: OP SP* x
+    if (nsp >= 0 and b_cls[nsp] == LB_OP) { return BreakKind::Prohibited; };
+
+    // LB15a: (sot | BK | CR | LF | NL | OP | QU | GL | SP | ZW) [Pi & QU] SP* x
+    if (nsp >= 0 and b_cls[nsp] == LB_QU and is_pi(b_cp[nsp])) {
+        if (nsp == 0 or is_lb15a_before(b_cls[nsp - 1])) {
+            return BreakKind::Prohibited;
+        };
+    };
+
+    // LB15b: x [Pf & QU] (SP | GL | WJ | CL | QU | CP | EX | IS | SY | BK | CR | LF | NL | ZW | eot)
+    if (cur == LB_QU and is_pf(cur_cp)) {
+        if (bi + 1 >= m or is_lb15b_after(b_cls[bi + 1])) {
+            return BreakKind::Prohibited;
+        };
+    };
+
+    // LB15c: SP ÷ IS NU
+    if (prev == LB_SP and cur == LB_IS and bi + 1 < m and b_cls[bi + 1] == LB_NU) {
+        return BreakKind::Allowed;
+    };
+
+    // LB15d: x IS
+    if (cur == LB_IS) { return BreakKind::Prohibited; };
+
+    // LB16: (CL | CP) SP* x NS
+    if (cur == LB_NS and nsp >= 0 and (b_cls[nsp] == LB_CL or b_cls[nsp] == LB_CP)) {
+        return BreakKind::Prohibited;
+    };
+
+    // LB17: B2 SP* x B2
+    if (cur == LB_B2 and nsp >= 0 and b_cls[nsp] == LB_B2) {
+        return BreakKind::Prohibited;
+    };
+
+    // LB18: SP ÷
+    if (prev == LB_SP) { return BreakKind::Allowed; };
+
+    // LB19: x [QU - Pi], [QU - Pf] x
+    if (cur == LB_QU and not is_pi(cur_cp)) { return BreakKind::Prohibited; };
+    if (prev == LB_QU and not is_pf(prev_cp)) { return BreakKind::Prohibited; };
+
+    // LB19a: East Asian quotation mark rules.
+    if (cur == LB_QU) {
+        if (not is_east_asian_fwh(prev_cp)) { return BreakKind::Prohibited; };
+        if (bi + 1 >= m or not is_east_asian_fwh(b_cp[bi + 1])) { return BreakKind::Prohibited; };
+    };
+    if (prev == LB_QU) {
+        if (not is_east_asian_fwh(cur_cp)) { return BreakKind::Prohibited; };
+        if (bi - 1 == 0 or not is_east_asian_fwh(b_cp[bi - 2])) { return BreakKind::Prohibited; };
+    };
+
+    // LB20: ÷ CB, CB ÷
+    if (cur == LB_CB or prev == LB_CB) { return BreakKind::Allowed; };
+
+    // LB20a: (sot | BK | CR | LF | NL | SP | ZW | CB | GL) (HY | U+2010) x (AL | HL)
+    if ((cur == LB_AL or cur == LB_HL) and (prev == LB_HY or prev_cp == 8208)) {
+        if (bi - 1 == 0 or is_lb20a_before(b_cls[bi - 2])) {
+            return BreakKind::Prohibited;
+        };
+    };
+
+    // LB21: x BA, x HY, x NS, BB x
+    if (cur == LB_BA or cur == LB_HY or cur == LB_NS or prev == LB_BB) {
+        return BreakKind::Prohibited;
+    };
+
+    // LB21a: HL (HY | BA) x [^HL]
+    if (cur != LB_HL and (prev == LB_HY or prev == LB_BA) and bi >= 2 and b_cls[bi - 2] == LB_HL) {
+        return BreakKind::Prohibited;
+    };
+
+    // LB21b: SY x HL
+    if (prev == LB_SY and cur == LB_HL) { return BreakKind::Prohibited; };
+
+    // LB22: x IN
+    if (cur == LB_IN) { return BreakKind::Prohibited; };
+
+    // LB23: (AL | HL) x NU, NU x (AL | HL)
+    if ((prev == LB_AL or prev == LB_HL) and cur == LB_NU) { return BreakKind::Prohibited; };
+    if (prev == LB_NU and (cur == LB_AL or cur == LB_HL)) { return BreakKind::Prohibited; };
+
+    // LB23a: PR x (ID | EB | EM), (ID | EB | EM) x PO
+    if (prev == LB_PR and (cur == LB_ID or cur == LB_EB or cur == LB_EM)) { return BreakKind::Prohibited; };
+    if ((prev == LB_ID or prev == LB_EB or prev == LB_EM) and cur == LB_PO) { return BreakKind::Prohibited; };
+
+    // LB24: (PR | PO) x (AL | HL), (AL | HL) x (PR | PO)
+    if ((prev == LB_PR or prev == LB_PO) and (cur == LB_AL or cur == LB_HL)) { return BreakKind::Prohibited; };
+    if ((prev == LB_AL or prev == LB_HL) and (cur == LB_PR or cur == LB_PO)) { return BreakKind::Prohibited; };
+
+    // LB25: Numbers (Unicode 16.0.0 exact rules).
+    if (cur == LB_PO or cur == LB_PR) {
+        var[mut] p25: int = bi - 1;
+        if (b_cls[p25] == LB_CL or b_cls[p25] == LB_CP) { p25 = p25 - 1; };
+        while (p25 >= 0 and (b_cls[p25] == LB_SY or b_cls[p25] == LB_IS)) { p25 = p25 - 1; };
+        if (p25 >= 0 and b_cls[p25] == LB_NU) { return BreakKind::Prohibited; };
+    };
+    if (prev == LB_PO or prev == LB_PR) {
+        if (cur == LB_NU) { return BreakKind::Prohibited; };
+        if (cur == LB_OP) {
+            if (bi + 1 < m and b_cls[bi + 1] == LB_NU) { return BreakKind::Prohibited; };
+            if (bi + 2 < m and b_cls[bi + 1] == LB_IS and b_cls[bi + 2] == LB_NU) { return BreakKind::Prohibited; };
+        };
+    };
+    if (cur == LB_NU) {
+        if (prev == LB_HY or prev == LB_IS) { return BreakKind::Prohibited; };
+        var[mut] q25: int = bi - 1;
+        while (q25 >= 0 and (b_cls[q25] == LB_SY or b_cls[q25] == LB_IS)) { q25 = q25 - 1; };
+        if (q25 >= 0 and b_cls[q25] == LB_NU) { return BreakKind::Prohibited; };
+    };
+
+    // LB26: Korean syllable blocks.
+    if (prev == LB_JL and (cur == LB_JL or cur == LB_JV or cur == LB_H2 or cur == LB_H3)) { return BreakKind::Prohibited; };
+    if ((prev == LB_JV or prev == LB_H2) and (cur == LB_JV or cur == LB_JT)) { return BreakKind::Prohibited; };
+    if ((prev == LB_JT or prev == LB_H3) and cur == LB_JT) { return BreakKind::Prohibited; };
+
+    // LB27: Korean syllable blocks with PO/PR.
+    if ((prev == LB_JL or prev == LB_JV or prev == LB_JT or prev == LB_H2 or prev == LB_H3) and cur == LB_PO) {
+        return BreakKind::Prohibited;
+    };
+    if (prev == LB_PR and (cur == LB_JL or cur == LB_JV or cur == LB_JT or cur == LB_H2 or cur == LB_H3)) {
+        return BreakKind::Prohibited;
+    };
+
+    // LB28: (AL | HL) x (AL | HL)
+    if ((prev == LB_AL or prev == LB_HL) and (cur == LB_AL or cur == LB_HL)) {
+        return BreakKind::Prohibited;
+    };
+
+    // LB28a: Aksara / Indic orthographic syllables.
+    if (prev == LB_AP and is_aksara_base(cur, cur_cp)) { return BreakKind::Prohibited; };
+    if (is_aksara_base(prev, prev_cp) and (cur == LB_VF or cur == LB_VI)) { return BreakKind::Prohibited; };
+    if (prev == LB_VI and is_aksara_or_circle(cur, cur_cp) and bi >= 2 and is_aksara_base(b_cls[bi - 2], b_cp[bi - 2])) {
+        return BreakKind::Prohibited;
+    };
+    if (is_aksara_base(prev, prev_cp) and is_aksara_base(cur, cur_cp) and bi + 1 < m and b_cls[bi + 1] == LB_VF) {
+        return BreakKind::Prohibited;
+    };
+
+    // LB29: IS x (AL | HL)
+    if (prev == LB_IS and (cur == LB_AL or cur == LB_HL)) { return BreakKind::Prohibited; };
+
+    // LB30: (AL | HL | NU) x [OP - EA], [CP - EA] x (AL | HL | NU)
+    if ((prev == LB_AL or prev == LB_HL or prev == LB_NU) and cur == LB_OP and not is_east_asian_fwh(cur_cp)) {
+        return BreakKind::Prohibited;
+    };
+    if (prev == LB_CP and not is_east_asian_fwh(prev_cp) and (cur == LB_AL or cur == LB_HL or cur == LB_NU)) {
+        return BreakKind::Prohibited;
+    };
+
+    // LB30a: Regional Indicator pairs.
+    if (prev == LB_RI and cur == LB_RI) {
+        var[mut] ri_run: int = 0;
+        var[mut] rk: int = bi - 1;
+        while (rk >= 0 and b_cls[rk] == LB_RI) {
+            ri_run = ri_run + 1;
+            rk = rk - 1;
+        };
+        if ((ri_run % 2) == 1) { return BreakKind::Prohibited; };
+    };
+
+    // LB30b: EB x EM, [ExtPict & Cn] x EM
+    if (cur == LB_EM) {
+        if (prev == LB_EB) { return BreakKind::Prohibited; };
+        if (width::is_extended_pictographic(prev_cp) and is_cn(prev_cp)) {
+            return BreakKind::Prohibited;
+        };
+    };
+
+    // LB31: ALL ÷ ALL
+    return BreakKind::Allowed;
+};
+
+// Return BreakKind after each codepoint `i` (`0..n-1`); index `n-1` is always Mandatory (LB3).
+fun[exp] line_breaks_cps(cps[bor]: vec[u32]): vec[BreakKind] = {
+    var n: int = .len(cps);
+    var[mut] out: vec[BreakKind] = {};
+    if (n == 0) { return out; };
+    out.reserve(n);
+
+    var[mut] raw: vec[u8] = {};
+    raw.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        raw.push(resolve_lb1(cps[i]));
+        out.push(BreakKind::Prohibited);
+        i = i + 1;
+    };
+
+    // Build LB9/LB10 base stream while recording mapping from raw position to base position.
+    var[mut] b_cls: vec[u8] = {};
+    var[mut] b_cp: vec[u32] = {};
+    var[mut] raw_to_base: vec[int] = {};
+    var[mut] is_absorbed: vec[bol] = {};
+    b_cls.reserve(n);
+    b_cp.reserve(n);
+    raw_to_base.reserve(n);
+    is_absorbed.reserve(n);
+
+    i = 0;
+    while (i < n) {
+        var c: u8 = raw[i];
+        var absorbed: bol = (c == LB_CM or c == LB_ZWJ) and i > 0 and not is_lb9_blocker(raw[i - 1]);
+        is_absorbed.push(absorbed);
+        if (not absorbed) {
+            raw_to_base.push(.len(b_cls));
+            if (c == LB_CM or c == LB_ZWJ) {
+                b_cls.push(LB_AL);
+            } else {
+                b_cls.push(c);
+            };
+            b_cp.push(cps[i]);
+        } else {
+            raw_to_base.push(.len(b_cls) - 1);
+        };
+        i = i + 1;
+    };
+
+    // Evaluate boundary before each raw position `i` (`1..n-1`), storing into `out[i - 1]`.
+    i = 1;
+    while (i < n) {
+        var p_raw: u8 = raw[i - 1];
+        var c_raw: u8 = raw[i];
+        var[mut] bk: BreakKind = BreakKind::Allowed;
+        if (p_raw == LB_BK) {
+            bk = BreakKind::Mandatory;
+        } else if (p_raw == LB_CR and c_raw == LB_LF) {
+            bk = BreakKind::Prohibited;
+        } else if (p_raw == LB_CR or p_raw == LB_LF or p_raw == LB_NL) {
+            bk = BreakKind::Mandatory;
+        } else if (c_raw == LB_BK or c_raw == LB_CR or c_raw == LB_LF or c_raw == LB_NL) {
+            bk = BreakKind::Prohibited;
+        } else if (c_raw == LB_SP or c_raw == LB_ZW) {
+            bk = BreakKind::Prohibited;
+        } else if (p_raw == LB_ZWJ) {
+            // LB8a: ZWJ x (checked on raw predecessor before LB8/LB9).
+            bk = BreakKind::Prohibited;
+        } else if (is_absorbed[i]) {
+            // LB9: X x (CM | ZWJ).
+            bk = BreakKind::Prohibited;
+        } else {
+            var bi: int = raw_to_base[i];
+            // LB8: ZW SP* ÷
+            var[mut] zw_k: int = bi - 1;
+            while (zw_k >= 0 and b_cls[zw_k] == LB_SP) { zw_k = zw_k - 1; };
+            if (zw_k >= 0 and b_cls[zw_k] == LB_ZW) {
+                bk = BreakKind::Allowed;
+            } else {
+                bk = eval_lb11_31([bor]b_cls, [bor]b_cp, bi);
+            };
+        };
+        out[i - 1] = bk;
+        i = i + 1;
+    };
+    out[n - 1] = BreakKind::Mandatory;
+    return out;
+};
+
+fun[exp] line_breaks_bytes(bytes[bor]: vec[u8]): vec[BreakOpportunity] = {
+    var n: int = .len(bytes);
+    var[mut] opps: vec[BreakOpportunity] = {};
+    if (n == 0) { return opps; };
+    var[mut] cps: vec[u32] = {};
+    var[mut] end_offs: vec[int] = {};
+    cps.reserve(n);
+    end_offs.reserve(n);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var step: utf8::Utf8Step = utf8::decode_at(bytes, pos);
+        var sl: int = step.len;
+        if (sl <= 0) { sl = 1; };
+        pos = pos + sl;
+        cps.push(step.cp);
+        end_offs.push(pos);
+    };
+    var kinds: vec[BreakKind] = line_breaks_cps([bor]cps);
+    var m: int = .len(kinds);
+    var[mut] i: int = 0;
+    while (i < m) {
+        when(kinds[i]) {
+            is(BreakKind::Prohibited) {}
+            * {
+                opps.push({ byte_offset = end_offs[i], cp_index = i + 1, kind = kinds[i] });
+            }
+        };
+        i = i + 1;
+    };
+    return opps;
+};
+
+fun[exp] line_breaks(text: str): vec[BreakOpportunity] = {
+    var raw: vec[u8] = .str_bytes(text);
+    return line_breaks_bytes([bor]raw);
+};
+
+fun[exp] line_iter_new(text: str): LineBreakIter = {
+    return { opps = line_breaks(text), pos = 0 };
+};
+
+pro[exp] line_iter_next(it[mut, bor]: LineBreakIter): opt[BreakOpportunity] = {
+    if (it.pos >= .len(it.opps)) { return nil; };
+    var opp: BreakOpportunity = it.opps[it.pos];
+    it.pos = it.pos + 1;
+    return opp;
+};

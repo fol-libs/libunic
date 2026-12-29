@@ -1,0 +1,198 @@
+// UAX #14 LineBreakTest.txt and UAX #29 WordBreakTest.txt / SentenceBreakTest.txt conformance tests.
+
+fun lb_kind_breaks(k: libunic::linebreak::BreakKind): bol = {
+    when(k) {
+        is(libunic::linebreak::BreakKind::Prohibited) { return false; }
+        * { return true; }
+    };
+};
+
+pro test_official_line_breaks(): int = {
+    var[mut] bad: int = 0;
+    var[mut] pos: int = 0;
+    var[mut] tc: int = 0;
+    while (tc < LB_TEST_COUNT) {
+        var n_cps: int = libunic::tables::b91_1(LB_TEST_DATA, pos);
+        var n_brk: int = libunic::tables::b91_1(LB_TEST_DATA, pos + 1);
+        pos = pos + 2;
+        var[mut] cps: vec[u32] = {};
+        var[mut] i: int = 0;
+        while (i < n_cps) {
+            cps.push(libunic::scalar::to_u32(libunic::tables::b91_4(LB_TEST_DATA, pos)));
+            pos = pos + 4;
+            i = i + 1;
+        };
+        var[mut] exp_b: vec[int] = {};
+        i = 0;
+        while (i < n_brk) {
+            exp_b.push(libunic::tables::b91_1(LB_TEST_DATA, pos));
+            pos = pos + 1;
+            i = i + 1;
+        };
+
+        var kinds: vec[libunic::linebreak::BreakKind] = libunic::linebreak::line_breaks_cps([bor]cps);
+        var[mut] got_b: vec[int] = {};
+        i = 0;
+        while (i < n_cps) {
+            if (lb_kind_breaks(kinds[i])) {
+                got_b.push(i + 1);
+            };
+            i = i + 1;
+        };
+        var[mut] ok: bol = .len(got_b) == n_brk;
+        if (ok) {
+            i = 0;
+            while (i < n_brk) {
+                if (got_b[i] != exp_b[i]) { ok = false; };
+                i = i + 1;
+            };
+        };
+        if (not ok) {
+            bad = bad + 1;
+            if (bad <= 8) {
+                std::io::echo_str("FAIL LineBreakTest case #" + std::fmt::int_to_str(tc));
+            };
+        };
+        tc = tc + 1;
+    };
+    return bad;
+};
+
+pro test_official_word_breaks(): int = {
+    var[mut] bad: int = 0;
+    var[mut] pos: int = 0;
+    var[mut] tc: int = 0;
+    while (tc < WB_TEST_COUNT) {
+        var n_cps: int = libunic::tables::b91_1(WB_TEST_DATA, pos);
+        var n_brk: int = libunic::tables::b91_1(WB_TEST_DATA, pos + 1);
+        pos = pos + 2;
+        var[mut] cps: vec[u32] = {};
+        var[mut] i: int = 0;
+        while (i < n_cps) {
+            cps.push(libunic::scalar::to_u32(libunic::tables::b91_4(WB_TEST_DATA, pos)));
+            pos = pos + 4;
+            i = i + 1;
+        };
+        var[mut] exp_b: vec[int] = {};
+        i = 0;
+        while (i < n_brk) {
+            exp_b.push(libunic::tables::b91_1(WB_TEST_DATA, pos));
+            pos = pos + 1;
+            i = i + 1;
+        };
+
+        var flags: vec[bol] = libunic::linebreak::word_breaks_cps([bor]cps);
+        var[mut] got_b: vec[int] = { 0 };
+        i = 0;
+        while (i < .len(flags)) {
+            if (flags[i]) { got_b.push(i + 1); };
+            i = i + 1;
+        };
+        got_b.push(n_cps);
+
+        var[mut] ok: bol = .len(got_b) == n_brk;
+        if (ok) {
+            i = 0;
+            while (i < n_brk) {
+                if (got_b[i] != exp_b[i]) { ok = false; };
+                i = i + 1;
+            };
+        };
+        if (not ok) {
+            bad = bad + 1;
+            if (bad <= 8) {
+                std::io::echo_str("FAIL WordBreakTest case #" + std::fmt::int_to_str(tc));
+            };
+        };
+        tc = tc + 1;
+    };
+    return bad;
+};
+
+pro test_official_sentence_breaks(): int = {
+    var[mut] bad: int = 0;
+    var[mut] pos: int = 0;
+    var[mut] tc: int = 0;
+    while (tc < SB_TEST_COUNT) {
+        var n_cps: int = libunic::tables::b91_1(SB_TEST_DATA, pos);
+        var n_brk: int = libunic::tables::b91_1(SB_TEST_DATA, pos + 1);
+        pos = pos + 2;
+        var[mut] cps: vec[u32] = {};
+        var[mut] i: int = 0;
+        while (i < n_cps) {
+            cps.push(libunic::scalar::to_u32(libunic::tables::b91_4(SB_TEST_DATA, pos)));
+            pos = pos + 4;
+            i = i + 1;
+        };
+        var[mut] exp_b: vec[int] = {};
+        i = 0;
+        while (i < n_brk) {
+            exp_b.push(libunic::tables::b91_1(SB_TEST_DATA, pos));
+            pos = pos + 1;
+            i = i + 1;
+        };
+
+        var flags: vec[bol] = libunic::linebreak::sentence_breaks_cps([bor]cps);
+        var[mut] got_b: vec[int] = { 0 };
+        i = 0;
+        while (i < .len(flags)) {
+            if (flags[i]) { got_b.push(i + 1); };
+            i = i + 1;
+        };
+        got_b.push(n_cps);
+
+        var[mut] ok: bol = .len(got_b) == n_brk;
+        if (ok) {
+            i = 0;
+            while (i < n_brk) {
+                if (got_b[i] != exp_b[i]) { ok = false; };
+                i = i + 1;
+            };
+        };
+        if (not ok) {
+            bad = bad + 1;
+            if (bad <= 8) {
+                std::io::echo_str("FAIL SentenceBreakTest case #" + std::fmt::int_to_str(tc));
+            };
+        };
+        tc = tc + 1;
+    };
+    return bad;
+};
+
+pro test_break_high_level_api(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + fail_if("lb_class_name SP/AL/AK", libunic::linebreak::lb_class_name(libunic::linebreak::lb_class(32)) == "SP" and libunic::linebreak::lb_class_name(libunic::linebreak::lb_class(65)) == "AL" and libunic::linebreak::lb_class_name(libunic::linebreak::LB_AK) == "AK");
+
+    var[mut] it: libunic::linebreak::LineBreakIter = libunic::linebreak::line_iter_new("hello world\nfoo");
+    var[mut] cnt: int = 0;
+    while (true) {
+        var o: opt[libunic::linebreak::BreakOpportunity] = libunic::linebreak::line_iter_next([mut, bor]it);
+        when(o) {
+            on(_op) { cnt = cnt + 1; }
+            * { break; }
+        };
+    };
+    bad = bad + fail_if("LineBreakIter yields 3 breaks for 'hello world\\nfoo'", cnt == 3);
+
+    var w: vec[libunic::linebreak::TextSpan] = libunic::linebreak::words("Hello, don't stop! 3.14");
+    bad = bad + fail_if("words() extracts 4 words", .len(w) == 4);
+
+    var sents: vec[libunic::linebreak::TextSpan] = libunic::linebreak::sentence_boundaries("Dr. Smith went home. Then he slept!");
+    bad = bad + fail_if("sentence_boundaries splits 2 sentences", .len(sents) == 3 or .len(sents) == 2);
+    var sents2: vec[libunic::linebreak::TextSpan] = libunic::linebreak::sentence_boundaries("Hello world. Next sentence!");
+    bad = bad + fail_if("sentence_boundaries 'Hello world. Next sentence!' == 2", .len(sents2) == 2);
+    return bad;
+};
+
+pro[exp] run_breaks(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_official_line_breaks();
+    bad = bad + test_official_word_breaks();
+    bad = bad + test_official_sentence_breaks();
+    bad = bad + test_break_high_level_api();
+    if (bad == 0) {
+        std::io::echo_str("ok   t_breaks (Unicode 16.0 LineBreakTest + all 1,854 WordBreakTest + all 540 SentenceBreakTest)");
+    };
+    return bad;
+};

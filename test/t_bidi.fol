@@ -1,0 +1,154 @@
+// UAX #9 Unicode 16.0.0 BidiCharacterTest.txt conformance, L4 mirroring, and visual reordering tests.
+
+fun is_x9_cp(cp: u32): bol = {
+    when(libunic::bidi::bidi_class(cp)) {
+        is(libunic::bidi::BidiClass::Rle) { return true; }
+        is(libunic::bidi::BidiClass::Lre) { return true; }
+        is(libunic::bidi::BidiClass::Rlo) { return true; }
+        is(libunic::bidi::BidiClass::Lro) { return true; }
+        is(libunic::bidi::BidiClass::Pdf) { return true; }
+        is(libunic::bidi::BidiClass::Bn) { return true; }
+        * { return false; }
+    };
+};
+
+pro test_official_bidi_suite(): int = {
+    var[mut] bad: int = 0;
+    var[mut] pos: int = 0;
+    var[mut] tc: int = 0;
+    while (tc < BIDI_TEST_COUNT) {
+        var n_cps: int = libunic::tables::b91_1(BIDI_TEST_DATA, pos);
+        var pdir: int = libunic::tables::b91_1(BIDI_TEST_DATA, pos + 1);
+        var exp_base: int = libunic::tables::b91_1(BIDI_TEST_DATA, pos + 2);
+        var n_ord: int = libunic::tables::b91_1(BIDI_TEST_DATA, pos + 3);
+        pos = pos + 4;
+
+        var[mut] cps: vec[u32] = {};
+        var[mut] i: int = 0;
+        while (i < n_cps) {
+            cps.push(libunic::scalar::to_u32(libunic::tables::b91_4(BIDI_TEST_DATA, pos)));
+            pos = pos + 4;
+            i = i + 1;
+        };
+        var[mut] exp_lvls: vec[int] = {};
+        i = 0;
+        while (i < n_cps) {
+            exp_lvls.push(libunic::tables::b91_1(BIDI_TEST_DATA, pos));
+            pos = pos + 1;
+            i = i + 1;
+        };
+        var[mut] exp_ord: vec[int] = {};
+        i = 0;
+        while (i < n_ord) {
+            exp_ord.push(libunic::tables::b91_1(BIDI_TEST_DATA, pos));
+            pos = pos + 1;
+            i = i + 1;
+        };
+
+        var[mut] base: libunic::bidi::BaseDir = libunic::bidi::BaseDir::Auto;
+        if (pdir == 0) { base = libunic::bidi::BaseDir::Ltr; }
+        else if (pdir == 1) { base = libunic::bidi::BaseDir::Rtl; };
+
+        var info: libunic::bidi::BidiInfo = libunic::bidi::resolve_cps([bor]cps, base);
+        var[mut] ok: bol = libunic::scalar::from_u8(info.base_level) == exp_base and .len(info.levels) == n_cps;
+        if (ok) {
+            i = 0;
+            while (i < n_cps) {
+                if (exp_lvls[i] != 90 and libunic::scalar::from_u8(info.levels[i]) != exp_lvls[i]) {
+                    ok = false;
+                };
+                i = i + 1;
+            };
+        };
+
+        // Verify L2 visual index order excluding X9-removed codepoints.
+        if (ok) {
+            var[mut] got_ord: vec[int] = {};
+            var nr: int = .len(info.runs);
+            var[mut] ri: int = 0;
+            while (ri < nr) {
+                var r: libunic::bidi::BidiRun = info.runs[ri];
+                when(r.dir) {
+                    is(libunic::bidi::Dir::Rtl) {
+                        var[mut] k: int = r.end_ex - 1;
+                        while (k >= r.start) {
+                            if (not is_x9_cp(cps[k])) { got_ord.push(k); };
+                            k = k - 1;
+                        };
+                    }
+                    is(libunic::bidi::Dir::Ltr) {
+                        var[mut] k: int = r.start;
+                        while (k < r.end_ex) {
+                            if (not is_x9_cp(cps[k])) { got_ord.push(k); };
+                            k = k + 1;
+                        };
+                    }
+                };
+                ri = ri + 1;
+            };
+            if (.len(got_ord) != n_ord) {
+                ok = false;
+            } else {
+                i = 0;
+                while (i < n_ord) {
+                    if (got_ord[i] != exp_ord[i]) { ok = false; };
+                    i = i + 1;
+                };
+            };
+        };
+
+        if (not ok) {
+            bad = bad + 1;
+            if (bad <= 8) {
+                std::io::echo_str("FAIL BidiCharacterTest case #" + std::fmt::int_to_str(tc));
+            };
+        };
+        tc = tc + 1;
+    };
+    return bad;
+};
+
+pro test_bidi_api_and_mirroring(): int = {
+    var[mut] bad: int = 0;
+
+    // L4 mirroring.
+    var m_lp: opt[u32] = libunic::bidi::bidi_mirror(40);
+    var[mut] lp_ok: bol = false;
+    when(m_lp) {
+        on(v) { lp_ok = v == 41; }
+        * {}
+    };
+    bad = bad + fail_if("bidi_mirror '(' -> ')'", lp_ok and libunic::bidi::is_bidi_mirrored(40));
+    bad = bad + fail_if("is_bidi_mirrored 'A' == false", not libunic::bidi::is_bidi_mirrored(65));
+
+    // Pure LTR fast-path.
+    var ltr: libunic::bidi::BidiInfo = libunic::bidi::resolve_str("Hello, world! 123", libunic::bidi::BaseDir::Auto);
+    bad = bad + fail_if("pure LTR has_rtl == false and 1 run", not ltr.has_rtl and .len(ltr.runs) == 1 and ltr.base_level == 0);
+
+    // RTL Hebrew with parenthesized text (N0 paired brackets + L4 mirroring).
+    var rtl_vis: str = libunic::bidi::visual_reorder_str("שלום (אב)", libunic::bidi::BaseDir::Rtl);
+    bad = bad + fail_if("RTL visual reorder mirrors parens", rtl_vis == "(בא) םולש");
+
+    // Paragraph direction detection with FSI/LRI/RLI skipping per P2.
+    var lri_s: str = libunic::utf8::encode_cp(8294) + "abc" + libunic::utf8::encode_cp(8297) + "א";
+    var lri_cps: vec[u32] = libunic::utf8::decode_str(lri_s);
+    var p_dir: libunic::bidi::Dir = libunic::bidi::paragraph_dir([bor]lri_cps, libunic::bidi::BaseDir::Auto);
+    var[mut] is_rtl: bol = false;
+    when(p_dir) {
+        is(libunic::bidi::Dir::Rtl) { is_rtl = true; }
+        * {}
+    };
+    bad = bad + fail_if("P2 skips LRI..PDI to detect RTL", is_rtl);
+
+    return bad;
+};
+
+pro[exp] run_bidi(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_official_bidi_suite();
+    bad = bad + test_bidi_api_and_mirroring();
+    if (bad == 0) {
+        std::io::echo_str("ok   t_bidi (Unicode 16.0 BidiCharacterTest levels+order + N0 brackets + L4 mirror)");
+    };
+    return bad;
+};

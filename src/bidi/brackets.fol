@@ -1,0 +1,92 @@
+// UAX #9 BD16 paired bracket identification and helper predicates for weak/neutral/L1 resolution.
+
+typ BracketPair: rec = {
+    open_pos: int,
+    close_pos: int,
+};
+
+fun canonical_bracket_cp(cp: u32): u32 = {
+    if (cp == 9001) { return 12296; };
+    if (cp == 9002) { return 12297; };
+    return cp;
+};
+
+fun is_strong_for_n0(c: u8): bol = {
+    return c == BC_L or c == BC_R or c == BC_EN or c == BC_AN;
+};
+
+fun strong_dir_n0(c: u8): u8 = {
+    if (c == BC_L) { return BC_L; };
+    return BC_R;
+};
+
+fun is_neutral_or_iso(c: u8): bol = {
+    return c == BC_B or c == BC_S or c == BC_WS or c == BC_ON
+    or c == BC_FSI or c == BC_LRI or c == BC_RLI or c == BC_PDI;
+};
+
+fun is_l1_resettable(c: u8): bol = {
+    return c == BC_WS or c == BC_FSI or c == BC_LRI or c == BC_RLI or c == BC_PDI or is_x9_removed(c);
+};
+
+// BD16 paired bracket identification with 63-entry stack cap and ascending open-index sort.
+fun find_bracket_pairs(
+    cps[bor]: vec[u32],
+    idxs[bor]: vec[int],
+    seq_cls[bor]: vec[u8]
+): vec[BracketPair] = {
+    var m: int = .len(idxs);
+    var[mut] pairs: vec[BracketPair] = {};
+    var[mut] st_pos: vec[int] = {};
+    var[mut] st_close_cp: vec[u32] = {};
+    st_pos.reserve(63);
+    st_close_cp.reserve(63);
+
+    var[mut] i: int = 0;
+    while (i < m) {
+        if (seq_cls[i] == BC_ON) {
+            var cp: u32 = cps[idxs[i]];
+            var info: int = tables::bidi_bracket_lookup(cp);
+            if (info != 0) {
+                var kind: int = .bit_and(info, 3);
+                var paired_cp: u32 = scalar::to_u32(.ushr(info, 2));
+                if (kind == 1) {
+                    if (.len(st_pos) >= 63) {
+                        break;
+                    };
+                    st_pos.push(i);
+                    st_close_cp.push(canonical_bracket_cp(paired_cp));
+                } else if (kind == 2) {
+                    var canon_c: u32 = canonical_bracket_cp(cp);
+                    var[mut] k: int = .len(st_pos) - 1;
+                    while (k >= 0) {
+                        if (st_close_cp[k] == canon_c) {
+                            pairs.push({ open_pos = st_pos[k], close_pos = i });
+                            while (.len(st_pos) > k) {
+                                var _p1: opt[int] = st_pos.pop();
+                                var _p2: opt[u32] = st_close_cp.pop();
+                            };
+                            break;
+                        };
+                        k = k - 1;
+                    };
+                };
+            };
+        };
+        i = i + 1;
+    };
+
+    var pn: int = .len(pairs);
+    var[mut] pi: int = 1;
+    while (pi < pn) {
+        var cur: BracketPair = pairs[pi];
+        var[mut] pj: int = pi;
+        while (pj > 0 and pairs[pj - 1].open_pos > cur.open_pos) {
+            pairs[pj] = pairs[pj - 1];
+            pj = pj - 1;
+        };
+        pairs[pj] = cur;
+        pi = pi + 1;
+    };
+    return pairs;
+};
