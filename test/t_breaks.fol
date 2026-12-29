@@ -214,6 +214,17 @@ pro test_break_high_level_api(): int = {
     bad = bad + fail_if("LineBreakIter yields 3 breaks for 'hello world\\nfoo'", cnt == 3);
     bad = bad + fail_if("LineBreakIter matches line_breaks on empty/multiline/LB9/LB25/LB30a", iter_matches_batch("") and iter_matches_batch("\n\n") and iter_matches_batch("a\r\nb\nc") and iter_matches_batch("$(123.45) 1,234.56\n🇺🇸🇯🇵🇺🇸 e" + libunic::utf8::encode_cp(769) + " 👨‍👩‍👧‍👦"));
 
+    // LB20a regression: (sot | ...) (HY | U+2010) x AL, but breaks before HL (Hebrew).
+    var hy_hl: vec[u32] = { 45, 1488 };
+    var hy_cm_hl: vec[u32] = { 45, 776, 1488 };
+    var u2010_hl: vec[u32] = { 8208, 1488 };
+    var hy_al: vec[u32] = { 45, 65 };
+    var k_hy_hl: vec[libunic::linebreak::BreakKind] = libunic::linebreak::line_breaks_cps([bor]hy_hl);
+    var k_hy_cm_hl: vec[libunic::linebreak::BreakKind] = libunic::linebreak::line_breaks_cps([bor]hy_cm_hl);
+    var k_u2010_hl: vec[libunic::linebreak::BreakKind] = libunic::linebreak::line_breaks_cps([bor]u2010_hl);
+    var k_hy_al: vec[libunic::linebreak::BreakKind] = libunic::linebreak::line_breaks_cps([bor]hy_al);
+    bad = bad + fail_if("LB20a breaks HY/U+2010 before HL but joins before AL", lb_kind_breaks(k_hy_hl[0]) and lb_kind_breaks(k_hy_cm_hl[1]) and lb_kind_breaks(k_u2010_hl[0]) and not lb_kind_breaks(k_hy_al[0]));
+
     var w: vec[libunic::linebreak::TextSpan] = libunic::linebreak::words("Hello, don't stop! 3.14");
     bad = bad + fail_if("words() extracts 4 words", .len(w) == 4);
 
@@ -231,7 +242,7 @@ pro[exp] run_breaks(): int = {
     bad = bad + test_official_sentence_breaks();
     bad = bad + test_break_high_level_api();
     if (bad == 0) {
-        std::io::echo_str("ok   t_breaks (Unicode 16.0 LineBreakTest + all 1,854 WordBreakTest + all 540 SentenceBreakTest)");
+        std::io::echo_str("ok   t_breaks (" + std::fmt::int_to_str(LB_TEST_COUNT) + " LineBreakTest + all " + std::fmt::int_to_str(WB_TEST_COUNT) + " WordBreakTest + all " + std::fmt::int_to_str(SB_TEST_COUNT) + " SentenceBreakTest)");
     };
     return bad;
 };

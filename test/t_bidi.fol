@@ -193,7 +193,7 @@ pro[exp] run_bidi(): int = {
     bad = bad + test_official_bidi_suite();
     bad = bad + test_bidi_api_and_mirroring();
     if (bad == 0) {
-        std::io::echo_str("ok   t_bidi (Unicode 16.0 BidiCharacterTest levels+order + N0 brackets + L4 mirror)");
+        std::io::echo_str("ok   t_bidi (" + std::fmt::int_to_str(BIDI_TEST_COUNT) + " BidiCharacterTest levels+order + P1/P2/L1/N0/L4)");
     };
     return bad;
 };

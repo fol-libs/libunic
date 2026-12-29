@@ -319,8 +319,8 @@ fun eval_lb11_31(
     // LB20: ÷ CB, CB ÷
     if (cur == LB_CB or prev == LB_CB) { return BreakKind::Allowed; };
 
-    // LB20a: (sot | BK | CR | LF | NL | SP | ZW | CB | GL) (HY | U+2010) x (AL | HL)
-    if ((cur == LB_AL or cur == LB_HL) and (prev == LB_HY or prev_cp == 8208)) {
+    // LB20a: (sot | BK | CR | LF | NL | SP | ZW | CB | GL) (HY | U+2010) x AL
+    if (cur == LB_AL and (prev == LB_HY or prev_cp == 8208)) {
         if (bi - 1 == 0 or is_lb20a_before(b_cls[bi - 2])) {
             return BreakKind::Prohibited;
         };

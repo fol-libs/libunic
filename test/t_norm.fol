@@ -7,6 +7,13 @@ fun qc_is_yes(qc: libunic::norm::QuickCheck): bol = {
     };
 };
 
+fun qc_is_no(qc: libunic::norm::QuickCheck): bol = {
+    when(qc) {
+        is(libunic::norm::QuickCheck::No) { return true; }
+        * { return false; }
+    };
+};
+
 pro test_official_normalization_suite(): int = {
     var[mut] bad: int = 0;
     var[mut] pos: int = 0;
@@ -185,12 +192,49 @@ pro test_hangul_and_helpers(): int = {
     return bad;
 };
 
+// Exhaustive NormalizationTest Part 2 identity over all 1,112,064 valid Unicode scalars.
+pro test_norm_part2_identity(): int = {
+    var[mut] bad: int = 0;
+    var[mut] c: int = 0;
+    while (c <= 1114111) {
+        if (c < 55296 or c > 57343) {
+            var cp: u32 = libunic::scalar::to_u32(c);
+            if (not (c >= 44032 and c <= 55203)
+                and libunic::tables::norm_nfd_desc(cp) < 0
+                and libunic::tables::norm_nfkd_desc(cp) < 0) {
+                var s: str = libunic::utf8::encode_cp(cp);
+                var b: vec[u8] = .str_bytes(s);
+                var qc_d: libunic::norm::QuickCheck = libunic::norm::quick_check_bytes([bor]b, libunic::norm::NormForm::Nfd);
+                var qc_kd: libunic::norm::QuickCheck = libunic::norm::quick_check_bytes([bor]b, libunic::norm::NormForm::Nfkd);
+                var qc_c: libunic::norm::QuickCheck = libunic::norm::quick_check_bytes([bor]b, libunic::norm::NormForm::Nfc);
+                var qc_kc: libunic::norm::QuickCheck = libunic::norm::quick_check_bytes([bor]b, libunic::norm::NormForm::Nfkc);
+                var qc_zero: bol = libunic::tables::norm_qc_packed(cp) == 0;
+                var qc_ok: bol = qc_is_yes(qc_d) and qc_is_yes(qc_kd) and not qc_is_no(qc_c) and not qc_is_no(qc_kc)
+                and (not qc_zero or (qc_is_yes(qc_c) and qc_is_yes(qc_kc)));
+                if (not qc_ok
+                    or libunic::norm::to_nfc(s) != s
+                    or libunic::norm::to_nfd(s) != s
+                    or libunic::norm::to_nfkc(s) != s
+                    or libunic::norm::to_nfkd(s) != s) {
+                    bad = bad + 1;
+                    if (bad <= 5) {
+                        std::io::echo_str("FAIL norm Part 2 identity cp=" + std::fmt::int_to_str(c));
+                    };
+                };
+            };
+        };
+        c = c + 1;
+    };
+    return bad;
+};
+
 pro[exp] run_norm(): int = {
     var[mut] bad: int = 0;
     bad = bad + test_official_normalization_suite();
+    bad = bad + test_norm_part2_identity();
     bad = bad + test_hangul_and_helpers();
     if (bad == 0) {
-        std::io::echo_str("ok   t_norm (1,500+ Unicode 16.0 NormalizationTest 5-col rows + all 11,172 Hangul + QC)");
+        std::io::echo_str("ok   t_norm (" + std::fmt::int_to_str(NORM_TEST_COUNT) + " NormalizationTest 5-col rows + Part 2 all 1,112,064 scalars + 11,172 Hangul + QC)");
     };
     return bad;
 };
