@@ -241,9 +241,20 @@ local function gen_props()
     Hex_Digit = 16384,
   }
 
+  local EXTRA_BITS = {
+    Math = 1,
+    Emoji = 2,
+    Emoji_Component = 4,
+    Emoji_Modifier_Base = 8,
+    Emoji_Presentation = 16,
+    Emoji_Modifier = 32,
+    Extended_Pictographic = 64,
+  }
+
   local gc = {}
   local ccc = {}
   local flags = {}
+  local extra_flags = {}
 
   parse_ranges("extracted/DerivedGeneralCategory.txt", function(lo, hi, val)
     local id = assert(GC_MAP[val], "unknown Gc: " .. val)
@@ -274,30 +285,41 @@ local function gen_props()
           flags[c] = (flags[c] or 0) | bit
         end
       end
+      local ebit = EXTRA_BITS[val]
+      if ebit then
+        for c = lo, hi do
+          extra_flags[c] = (extra_flags[c] or 0) | ebit
+        end
+      end
     end)
   end
   load_flags("PropList.txt")
   load_flags("DerivedCoreProperties.txt")
+  load_flags("emoji/emoji-data.txt")
 
   for c = 0x40000, 0xDFFFF do
-    assert((flags[c] or 0) == 0 and (ccc[c] or 0) == 0 and (gc[c] or 29) == 29, "unexpected prop in planes 4..13")
+    assert((flags[c] or 0) == 0 and (extra_flags[c] or 0) == 0 and (ccc[c] or 0) == 0 and (gc[c] or 29) == 29, "unexpected prop in planes 4..13")
   end
   for c = 0xF0000, 0x10FFFF do
-    assert((flags[c] or 0) == 0 and (ccc[c] or 0) == 0, "unexpected flag/ccc in planes 15..16")
+    assert((flags[c] or 0) == 0 and (extra_flags[c] or 0) == 0 and (ccc[c] or 0) == 0, "unexpected flag/ccc in planes 15..16")
   end
 
   local palette = {}
+  local extra_palette = {}
   local palette_map = {}
   local function palette_id(cp)
     local g = gc[cp] or 29
     local ci = ccc_to_idx[ccc[cp] or 0]
     local fl = flags[cp] or 0
+    local ex = extra_flags[cp] or 0
     local v = g | (ci << 5) | (fl << 11)
-    local id = palette_map[v]
+    local key = tostring(v) .. ":" .. tostring(ex)
+    local id = palette_map[key]
     if not id then
       id = #palette
       palette[#palette + 1] = v
-      palette_map[v] = id
+      extra_palette[#extra_palette + 1] = ex
+      palette_map[key] = id
     end
     return id
   end
@@ -308,6 +330,8 @@ local function gen_props()
   for idx = 1, #ccc_palette do ccc_s[idx] = enc2(ccc_palette[idx]) end
   local pal_s = {}
   for idx = 1, #palette do pal_s[idx] = enc4(palette[idx]) end
+  local expal_s = {}
+  for idx = 1, #extra_palette do expal_s[idx] = enc2(extra_palette[idx]) end
 
   local udata = parse_unicode_data()
   local function build_digit_ranges(field_idx)
@@ -343,7 +367,7 @@ local function gen_props()
   local dec_s, dec_n = build_digit_ranges(7)
   local dig_s, dig_n = build_digit_ranges(8)
 
-  local total_bytes = #ccc_s * 2 + #pal_s * 4 + #s1 + #s2 + #s3 + #dec_s + #dig_s
+  local total_bytes = #ccc_s * 2 + #pal_s * 4 + #expal_s * 2 + #s1 + #s2 + #s3 + #dec_s + #dig_s
   local out = {
     ("// Generated from Unicode %s UCD (palette=%d, sb=%d, blk=%d, bytes=%d)."):format(
       manifest.version, #palette, sb_count, blk_count, total_bytes
@@ -351,6 +375,7 @@ local function gen_props()
     "",
     emit_str_const("PROPS_CCC_PALETTE", table.concat(ccc_s)),
     emit_str_const("PROPS_PALETTE", table.concat(pal_s)),
+    emit_str_const("PROPS_EXTRA_PALETTE", table.concat(expal_s)),
     emit_str_const("PROPS_S1", s1),
     emit_str_const("PROPS_S2", s2),
     emit_str_const("PROPS_S3", s3),
@@ -367,6 +392,13 @@ local function gen_props()
     "    };",
     "    var pid: int = trie3_get2(PROPS_S1, PROPS_S2, PROPS_S3, cc);",
     "    return b91_4(PROPS_PALETTE, pid * 4);",
+    "};",
+    "",
+    "fun[exp] props_extra(cp: u32): int = {",
+    "    var cc: int = compact_cp(cp);",
+    "    if (cc < 0) { return 0; };",
+    "    var pid: int = trie3_get2(PROPS_S1, PROPS_S2, PROPS_S3, cc);",
+    "    return b91_2(PROPS_EXTRA_PALETTE, pid * 2);",
     "};",
     "",
     "fun[exp] props_ccc_from_idx(idx: int): u8 = {",
@@ -567,6 +599,20 @@ local function gen_script()
     "",
   }
   write_fol(out_dir .. "/script_data.fol", table.concat(out, "\n"))
+
+  -- Emit all 171 compile-time SCRIPT_<UPPER_NAME> constants into src/script/ids.fol.
+  local id_lines = {
+    ("// Generated from Unicode %s UCD (all %d script constants)."):format(manifest.version, #ordered),
+    "",
+  }
+  for idx, name in ipairs(ordered) do
+    local const_name = "SCRIPT_" .. name:upper()
+    id_lines[#id_lines + 1] = ("con[exp] %s: u8 = %d;"):format(const_name, idx - 1)
+  end
+  id_lines[#id_lines + 1] = ("con[exp] SCRIPT_COUNT: int = %d;"):format(#ordered)
+  id_lines[#id_lines + 1] = ""
+  write_fol("src/script/ids.fol", table.concat(id_lines, "\n"))
+
   print(("  script_data.fol: scripts=%d, sb=%d, blk=%d (%.1f KiB)"):format(
     #ordered, sb_count, blk_count, total_bytes / 1024
   ))
@@ -1241,21 +1287,29 @@ local function gen_bidi()
     for c = lo, hi do bc[c] = id end
   end)
 
+  local udata = parse_unicode_data()
+  local mirrored_flag = {}
+  for cp, fields in pairs(udata) do
+    if fields[10] == "Y" then
+      mirrored_flag[cp] = 32
+    end
+  end
+
   local function is_nonchar(c)
     local lo = c & 0xFFFF
     return lo == 0xFFFE or lo == 0xFFFF
   end
   for c = 0x40000, 0xDFFFF do
     local want = is_nonchar(c) and 9 or 0
-    assert((bc[c] or 0) == want, "unexpected BidiClass in planes 4..13 at " .. tostring(c))
+    assert((bc[c] or 0) == want and (mirrored_flag[c] or 0) == 0, "unexpected BidiClass/Mirrored in planes 4..13 at " .. tostring(c))
   end
   for c = 0xF0000, 0x10FFFF do
     local want = is_nonchar(c) and 9 or 0
-    assert((bc[c] or 0) == want, "unexpected BidiClass in planes 15..16 at " .. tostring(c))
+    assert((bc[c] or 0) == want and (mirrored_flag[c] or 0) == 0, "unexpected BidiClass/Mirrored in planes 15..16 at " .. tostring(c))
   end
 
   local s1, s2, s3, sb_count, blk_count = build_trie3(function(cp)
-    return bc[cp] or 0
+    return (bc[cp] or 0) | (mirrored_flag[cp] or 0)
   end, 1)
 
   -- BidiBrackets.txt (sorted 7-byte records: cp:3, pair:3, kind:1 where 1=open, 2=close).
@@ -1316,7 +1370,13 @@ local function gen_bidi()
     "        if (is_noncharacter(cp)) { return 9; };",
     "        return 0;",
     "    };",
-    "    return trie3_get1(BIDI_S1, BIDI_S2, BIDI_S3, cc);",
+    "    return .bit_and(trie3_get1(BIDI_S1, BIDI_S2, BIDI_S3, cc), 31);",
+    "};",
+    "",
+    "fun[exp] bidi_is_mirrored_flag(cp: u32): bol = {",
+    "    var cc: int = compact_cp(cp);",
+    "    if (cc < 0) { return false; };",
+    "    return .bit_and(trie3_get1(BIDI_S1, BIDI_S2, BIDI_S3, cc), 32) != 0;",
     "};",
     "",
     "// Return packed (pair_cp << 2) | kind (1=open, 2=close), or 0 if not a Bidi bracket.",

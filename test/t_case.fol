@@ -49,15 +49,23 @@ pro test_case_folding_and_mapping(): int = {
     bad = bad + fail_if("to_upper ﬃ -> FFI", libunic::casing::to_upper("ﬃ") == "FFI");
     bad = bad + fail_if("to_lower U+0130 default -> i + U+0307", libunic::casing::to_lower("İ") == "i" + libunic::utf8::encode_cp(775));
     bad = bad + fail_if("to_title 'hello don't' -> 'Hello Don't'", libunic::casing::to_title("hello don't") == "Hello Don't");
+    bad = bad + fail_if("to_title 'a123b' -> 'A123b'", libunic::casing::to_title("a123b") == "A123b");
+    bad = bad + fail_if("to_title '123abc' -> '123Abc'", libunic::casing::to_title("123abc") == "123Abc");
+    bad = bad + fail_if("to_title 'hello_world' -> 'Hello_world'", libunic::casing::to_title("hello_world") == "Hello_world");
+    bad = bad + fail_if("to_title 'hello-world' -> 'Hello-World'", libunic::casing::to_title("hello-world") == "Hello-World");
+    bad = bad + fail_if("to_title 'foo.bar' -> 'Foo.bar'", libunic::casing::to_title("foo.bar") == "Foo.bar");
     bad = bad + fail_if("to_title 'ﬃle' -> 'Ffile'", libunic::casing::to_title("ﬃle") == "Ffile");
     bad = bad + fail_if("to_title 'ΟΔΥΣΣΕΥΣ' -> 'Οδυσσευς'", libunic::casing::to_title("ΟΔΥΣΣΕΥΣ") == "Οδυσσευς");
 
-    // Turkic locale SpecialCasing (I -> ı, İ -> i, i -> İ, I+U+0307 -> i).
+    // Turkic locale SpecialCasing (I -> ı, İ -> i, i -> İ, I+U+0307 -> i, titlecase).
     bad = bad + fail_if("turkic lower I -> ı", libunic::casing::to_lower_locale("I", libunic::casing::CaseLocale::Turkic) == "ı");
     bad = bad + fail_if("turkic lower İ -> i", libunic::casing::to_lower_locale("İ", libunic::casing::CaseLocale::Turkic) == "i");
     bad = bad + fail_if("turkic lower I+U+0307 -> i", libunic::casing::to_lower_locale("I" + libunic::utf8::encode_cp(775), libunic::casing::CaseLocale::Turkic) == "i");
     bad = bad + fail_if("turkic upper i -> İ", libunic::casing::to_upper_locale("i", libunic::casing::CaseLocale::Turkic) == "İ");
     bad = bad + fail_if("turkic upper ı -> I", libunic::casing::to_upper_locale("ı", libunic::casing::CaseLocale::Turkic) == "I");
+    bad = bad + fail_if("turkic title istanbul -> İstanbul", libunic::casing::to_title_locale("istanbul", libunic::casing::CaseLocale::Turkic) == "İstanbul");
+    bad = bad + fail_if("turkic title İSTANBUL -> İstanbul", libunic::casing::to_title_locale("İSTANBUL", libunic::casing::CaseLocale::Turkic) == "İstanbul");
+    bad = bad + fail_if("turkic title ısparta -> Isparta", libunic::casing::to_title_locale("ısparta", libunic::casing::CaseLocale::Turkic) == "Isparta");
 
     // Lithuanian locale SpecialCasing (More_Above & After_Soft_Dotted).
     var acute: str = libunic::utf8::encode_cp(769);
@@ -66,6 +74,8 @@ pro test_case_folding_and_mapping(): int = {
     bad = bad + fail_if("lithuanian lower I+acute -> i+dot+acute", libunic::casing::to_lower_locale("I" + acute, libunic::casing::CaseLocale::Lithuanian) == "i" + dot + acute);
     bad = bad + fail_if("lithuanian lower Ì -> i+dot+grave", libunic::casing::to_lower_locale("Ì", libunic::casing::CaseLocale::Lithuanian) == "i" + dot + grave);
     bad = bad + fail_if("lithuanian upper i+dot+acute -> I+acute", libunic::casing::to_upper_locale("i" + dot + acute, libunic::casing::CaseLocale::Lithuanian) == "I" + acute);
+    bad = bad + fail_if("lithuanian title i+dot+abc -> Iabc", libunic::casing::to_title_locale("i" + dot + "abc", libunic::casing::CaseLocale::Lithuanian) == "Iabc");
+    bad = bad + fail_if("lithuanian title i+dot+acute+abc -> I+acute+abc", libunic::casing::to_title_locale("i" + dot + acute + "abc", libunic::casing::CaseLocale::Lithuanian) == "I" + acute + "abc");
 
     // Zero-alloc buffer writers (`fold_into`, `to_lower_into`, `to_upper_into`).
     var[mut] out: vec[u8] = {};

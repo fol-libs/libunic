@@ -51,6 +51,20 @@ fun opt_gc_is(v: opt[libunic::props::Gc], want: libunic::props::Gc): bol = {
     };
 };
 
+fun opt_bol_is(v: opt[bol], want: bol): bol = {
+    when(v) {
+        on(x) { return x == want; }
+        * { return false; }
+    };
+};
+
+fun opt_bol_none(v: opt[bol]): bol = {
+    when(v) {
+        on(_x) { return false; }
+        * { return true; }
+    };
+};
+
 pro test_props(): int = {
     var[mut] bad: int = 0;
 
@@ -115,7 +129,21 @@ pro test_props(): int = {
     bad = bad + fail_if("match_prop DIGIT", libunic::props::match_prop(libunic::props::PROP_DIGIT, 1637) and not libunic::props::match_prop(0 - libunic::props::PROP_DIGIT, 1637));
     bad = bad + fail_if("match_prop WORD", libunic::props::match_prop(libunic::props::PROP_WORD, 95) and libunic::props::match_prop(libunic::props::PROP_WORD, 945) and libunic::props::match_prop(libunic::props::PROP_WORD, 769));
     bad = bad + fail_if("match_prop PUNCT Unicode", libunic::props::match_prop(libunic::props::PROP_PUNCT, 161) and libunic::props::match_prop(libunic::props::PROP_PUNCT, 12290) and libunic::props::match_prop(libunic::props::PROP_PUNCT, 1548));
+    bad = bad + fail_if("match_prop PUNCT ASCII POSIX symbols", libunic::props::match_prop(libunic::props::PROP_PUNCT, 43) and libunic::props::match_prop(libunic::props::PROP_PUNCT, 61) and libunic::props::match_prop(libunic::props::PROP_PUNCT, 60) and libunic::props::match_prop(libunic::props::PROP_PUNCT, 62) and libunic::props::match_prop(libunic::props::PROP_PUNCT, 36) and libunic::props::match_prop(libunic::props::PROP_PUNCT, 94) and libunic::props::match_prop(libunic::props::PROP_PUNCT, 96) and libunic::props::match_prop(libunic::props::PROP_PUNCT, 124) and libunic::props::match_prop(libunic::props::PROP_PUNCT, 126) and not libunic::props::is_punctuation(43) and not libunic::props::match_prop(libunic::props::PROP_PUNCT, 8364));
     bad = bad + fail_if("match_prop MARK", libunic::props::match_prop(libunic::props::PROP_MARK, 769) and not libunic::props::match_prop(libunic::props::PROP_MARK, 65));
+
+    // Major category & extended binary properties (Math, ASCII_Hex_Digit, UTS #51 Emoji).
+    bad = bad + fail_if("major predicates letter/number/symbol/sep/other", libunic::props::is_letter(65) and libunic::props::is_letter(20013) and libunic::props::is_number(53) and libunic::props::is_number(8544) and libunic::props::is_symbol(43) and libunic::props::is_symbol(128640) and libunic::props::is_separator(32) and libunic::props::is_separator(8232) and libunic::props::is_other(0) and libunic::props::is_other(8205));
+    bad = bad + fail_if("is_math '+' '=' forall sum", libunic::props::is_math(43) and libunic::props::is_math(61) and libunic::props::is_math(8704) and libunic::props::is_math(8721) and not libunic::props::is_math(65));
+    bad = bad + fail_if("is_ascii_hex_digit ASCII only", libunic::props::is_ascii_hex_digit(48) and libunic::props::is_ascii_hex_digit(70) and libunic::props::is_ascii_hex_digit(102) and not libunic::props::is_ascii_hex_digit(71) and not libunic::props::is_ascii_hex_digit(65318));
+    bad = bad + fail_if("UTS #51 emoji predicates", libunic::props::is_emoji(35) and libunic::props::is_emoji(128640) and not libunic::props::is_emoji(65) and libunic::props::is_emoji_component(8205) and libunic::props::is_emoji_component(65039) and libunic::props::is_emoji_component(127995) and libunic::props::is_emoji_modifier_base(128075) and not libunic::props::is_emoji_modifier_base(128640));
+
+    // Unified \p{...} match_property_name lookup.
+    bad = bad + fail_if("match_property_name Gc & gc=", opt_bol_is(libunic::props::match_property_name("Lu", 65), true) and opt_bol_is(libunic::props::match_property_name("Uppercase_Letter", 97), false) and opt_bol_is(libunic::props::match_property_name("gc=Mn", 769), true));
+    bad = bad + fail_if("match_property_name major & special", opt_bol_is(libunic::props::match_property_name("L", 65), true) and opt_bol_is(libunic::props::match_property_name("LC", 65), true) and opt_bol_is(libunic::props::match_property_name("LC", 20013), false) and opt_bol_is(libunic::props::match_property_name("Any", 65), true) and opt_bol_is(libunic::props::match_property_name("Any", 55296), false) and opt_bol_is(libunic::props::match_property_name("Assigned", 327680), false) and opt_bol_is(libunic::props::match_property_name("ASCII", 127), true) and opt_bol_is(libunic::props::match_property_name("ASCII", 128), false));
+    bad = bad + fail_if("match_property_name binary & aliases", opt_bol_is(libunic::props::match_property_name("WSpace", 160), true) and opt_bol_is(libunic::props::match_property_name("Math", 8704), true) and opt_bol_is(libunic::props::match_property_name("AHex", 65318), false) and opt_bol_is(libunic::props::match_property_name("Hex", 65318), true) and opt_bol_is(libunic::props::match_property_name("Emoji", 128640), true) and opt_bol_is(libunic::props::match_property_name("EPres", 128640), true) and opt_bol_is(libunic::props::match_property_name("EPres", 35), false) and opt_bol_is(libunic::props::match_property_name("EMod", 127995), true) and opt_bol_is(libunic::props::match_property_name("EBase", 128075), true) and opt_bol_is(libunic::props::match_property_name("EComp", 8205), true) and opt_bol_is(libunic::props::match_property_name("ExtPict", 128640), true) and opt_bol_is(libunic::props::match_property_name("Bidi_Mirrored", 40), true) and opt_bol_is(libunic::props::match_property_name("Bidi_M", 8712), true) and opt_bol_is(libunic::props::match_property_name("Bidi_M", 65), false));
+    bad = bad + fail_if("match_property_name sc/scx/bare script", opt_bol_is(libunic::props::match_property_name("sc=Greek", 945), true) and opt_bol_is(libunic::props::match_property_name("sc=Greek", 65), false) and opt_bol_is(libunic::props::match_property_name("scx=Han", 12289), true) and opt_bol_is(libunic::props::match_property_name("Greek", 945), true) and opt_bol_is(libunic::props::match_property_name("Garay", 68928), true));
+    bad = bad + fail_if("match_property_name unknown == nil", opt_bol_none(libunic::props::match_property_name("NotAProp", 65)) and opt_bol_none(libunic::props::match_property_name("sc=NotAScript", 65)) and opt_bol_none(libunic::props::match_property_name("foo=bar", 65)) and opt_bol_none(libunic::props::match_property_name("", 65)));
 
     return bad;
 };
@@ -137,11 +165,12 @@ pro test_scripts(): int = {
     bad = bad + fail_if("script_of U+AC00 == Hangul", libunic::script::script_of(44032) == libunic::script::SCRIPT_HANGUL);
     bad = bad + fail_if("script_of unassigned Plane 5 == Unknown", libunic::script::script_of(327680) == libunic::script::SCRIPT_UNKNOWN);
 
-    // Unicode 16.0.0 newly added script: Garay (U+10D40..U+10D8F), RTL.
+    // Unicode 16.0.0 newly added script: Garay (U+10D40..U+10D8F), RTL, plus full generated SCRIPT_* constants.
     var garay_sc: u8 = libunic::script::script_of(68928);
-    bad = bad + fail_if("Unicode 16.0 Garay tag == Gara", libunic::script::script_tag(garay_sc) == "Gara");
+    bad = bad + fail_if("Unicode 16.0 Garay constant & tag", garay_sc == libunic::script::SCRIPT_GARAY and libunic::script::script_tag(garay_sc) == "Gara");
     bad = bad + fail_if("Unicode 16.0 Garay name == Garay", libunic::script::script_name(garay_sc) == "Garay");
     bad = bad + fail_if("Unicode 16.0 Garay is RTL", libunic::script::is_rtl_script(garay_sc));
+    bad = bad + fail_if("generated SCRIPT_* constants", libunic::script::script_of(2437) == libunic::script::SCRIPT_BENGALI and libunic::script::script_of(2949) == libunic::script::SCRIPT_TAMIL and libunic::script::script_of(4304) == libunic::script::SCRIPT_GEORGIAN and libunic::script::script_of(1329) == libunic::script::SCRIPT_ARMENIAN and libunic::script::script_of(4608) == libunic::script::SCRIPT_ETHIOPIC and libunic::script::script_of(72640) == libunic::script::SCRIPT_SUNUWAR);
 
     // Script_Extensions: U+3001 IDEOGRAPHIC COMMA (Bopo Hang Hani Hira Kana Yiii), U+0640 ARABIC TATWEEL (Adlm Arab Mand Mani Phlp Rohg Sogd Syrc).
     bad = bad + fail_if("scx U+3001 has Han/Hira/Kana/Hang", libunic::script::has_script_extension(12289, libunic::script::SCRIPT_HAN) and libunic::script::has_script_extension(12289, libunic::script::SCRIPT_HIRAGANA) and libunic::script::has_script_extension(12289, libunic::script::SCRIPT_KATAKANA) and libunic::script::has_script_extension(12289, libunic::script::SCRIPT_HANGUL));

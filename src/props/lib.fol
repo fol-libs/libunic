@@ -3,6 +3,7 @@
 use std: pkg = {"std"};
 use scalar: loc = {"../scalar"};
 use tables: loc = {"../tables"};
+use script: loc = {"../script"};
 
 typ[exp] Gc: ent = {
     con Lu;
@@ -391,4 +392,165 @@ fun[exp] digit_value(cp: u32): opt[u8] = {
     var d: int = tables::props_digit_lookup(cp);
     if (d < 0) { return nil; };
     return scalar::to_u8(d);
+};
+
+fun extra_flag(cp: u32, bit: int): bol = {
+    return .bit_and(tables::props_extra(cp), bit) != 0;
+};
+
+fun[exp] is_letter(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) { return (c >= 65 and c <= 90) or (c >= 97 and c <= 122); };
+    var g: int = .bit_and(tables::props_packed(cp), 31);
+    return g <= 4;
+};
+
+fun[exp] is_number(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) { return c >= 48 and c <= 57; };
+    var g: int = .bit_and(tables::props_packed(cp), 31);
+    return g >= 8 and g <= 10;
+};
+
+fun[exp] is_symbol(cp: u32): bol = {
+    var g: int = .bit_and(tables::props_packed(cp), 31);
+    return g >= 18 and g <= 21;
+};
+
+fun[exp] is_separator(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) { return c == 32; };
+    var g: int = .bit_and(tables::props_packed(cp), 31);
+    return g >= 22 and g <= 24;
+};
+
+fun[exp] is_other(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) { return c < 32 or c == 127; };
+    var g: int = .bit_and(tables::props_packed(cp), 31);
+    return g >= 25;
+};
+
+fun[exp] is_math(cp: u32): bol = {
+    return extra_flag(cp, 1);
+};
+
+fun[exp] is_ascii_hex_digit(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    return (c >= 48 and c <= 57) or (c >= 65 and c <= 70) or (c >= 97 and c <= 102);
+};
+
+fun[exp] is_emoji(cp: u32): bol = {
+    return extra_flag(cp, 2);
+};
+
+fun[exp] is_emoji_component(cp: u32): bol = {
+    return extra_flag(cp, 4);
+};
+
+fun[exp] is_emoji_modifier_base(cp: u32): bol = {
+    return extra_flag(cp, 8);
+};
+
+// Match a Unicode \p{...} property name (Gc, major category, binary prop, sc=/scx=, or bare script).
+fun[exp] match_property_name(name: str, cp: u32): opt[bol] = {
+    var raw: vec[u8] = .str_bytes(name);
+    var n: int = .len(raw);
+    var[mut] eq_pos: int = -1;
+    var[mut] i: int = 0;
+    while (i < n) {
+        if (scalar::from_u8(raw[i]) == 61) {
+            eq_pos = i;
+            break;
+        };
+        i = i + 1;
+    };
+    if (eq_pos >= 0) {
+        var[mut] lhs_b: vec[u8] = {};
+        var[mut] rhs_b: vec[u8] = {};
+        i = 0;
+        while (i < eq_pos) { lhs_b.push(raw[i]); i = i + 1; };
+        i = eq_pos + 1;
+        while (i < n) { rhs_b.push(raw[i]); i = i + 1; };
+        var lhs: str = normalize_prop_name(.str_from_bytes(lhs_b));
+        var rhs: str = .str_from_bytes(rhs_b);
+        if (lhs == "sc" or lhs == "script") {
+            var sc_opt: opt[u8] = script::script_from_name(rhs);
+            when(sc_opt) {
+                on(sc) { return script::script_of(cp) == sc; }
+                * { return nil; }
+            };
+        };
+        if (lhs == "scx" or lhs == "scriptextensions") {
+            var scx_opt: opt[u8] = script::script_from_name(rhs);
+            when(scx_opt) {
+                on(sc) { return script::has_script_extension(cp, sc); }
+                * { return nil; }
+            };
+        };
+        if (lhs == "gc" or lhs == "generalcategory") {
+            return match_property_name(rhs, cp);
+        };
+        return nil;
+    };
+
+    var k: str = normalize_prop_name(name);
+    if (.len(k) == 0) { return nil; };
+
+    // Single General Category names.
+    var gc_opt: opt[Gc] = gc_from_name(k);
+    when(gc_opt) {
+        on(want_gc) { return gc_code(general_category(cp)) == gc_code(want_gc); }
+        * {}
+    };
+
+    // Major categories & special regex classes.
+    if (k == "l" or k == "letter") { return is_letter(cp); };
+    if (k == "lc" or k == "casedletter") {
+        var g: int = .bit_and(tables::props_packed(cp), 31);
+        return g <= 2;
+    };
+    if (k == "m" or k == "mark" or k == "combiningmark") { return is_mark(cp); };
+    if (k == "n" or k == "number") { return is_number(cp); };
+    if (k == "p" or k == "punctuation" or k == "punct") { return is_punctuation(cp); };
+    if (k == "s" or k == "symbol") { return is_symbol(cp); };
+    if (k == "z" or k == "separator") { return is_separator(cp); };
+    if (k == "c" or k == "other") { return is_other(cp); };
+    if (k == "any") { return scalar::is_valid_scalar(cp); };
+    if (k == "assigned") { return .bit_and(tables::props_packed(cp), 31) != 29; };
+    if (k == "ascii") { return cp < 128; };
+
+    // Binary properties & standard UCD aliases.
+    if (k == "whitespace" or k == "wspace" or k == "space") { return is_white_space(cp); };
+    if (k == "alphabetic" or k == "alpha") { return is_alphabetic(cp); };
+    if (k == "cased") { return is_cased(cp); };
+    if (k == "uppercase" or k == "upper") { return is_uppercase(cp); };
+    if (k == "lowercase" or k == "lower") { return is_lowercase(cp); };
+    if (k == "defaultignorablecodepoint" or k == "di") { return is_default_ignorable(cp); };
+    if (k == "xidstart" or k == "xids") { return is_xid_start(cp); };
+    if (k == "xidcontinue" or k == "xidc") { return is_xid_continue(cp); };
+    if (k == "idstart" or k == "ids") { return is_id_start(cp); };
+    if (k == "idcontinue" or k == "idc") { return is_id_continue(cp); };
+    if (k == "caseignorable" or k == "ci") { return is_case_ignorable(cp); };
+    if (k == "softdotted" or k == "sd") { return is_soft_dotted(cp); };
+    if (k == "patternwhitespace" or k == "patws") { return is_pattern_white_space(cp); };
+    if (k == "patternsyntax" or k == "patsyn") { return is_pattern_syntax(cp); };
+    if (k == "hexdigit" or k == "hex") { return is_hex_digit(cp); };
+    if (k == "asciihexdigit" or k == "ahex") { return is_ascii_hex_digit(cp); };
+    if (k == "math") { return is_math(cp); };
+    if (k == "emoji") { return is_emoji(cp); };
+    if (k == "emojipresentation" or k == "epres") { return extra_flag(cp, 16); };
+    if (k == "emojimodifier" or k == "emod") { return extra_flag(cp, 32); };
+    if (k == "emojimodifierbase" or k == "ebase") { return is_emoji_modifier_base(cp); };
+    if (k == "emojicomponent" or k == "ecomp") { return is_emoji_component(cp); };
+    if (k == "extendedpictographic" or k == "extpict") { return extra_flag(cp, 64); };
+    if (k == "bidimirrored" or k == "bidim") { return tables::bidi_is_mirrored_flag(cp); };
+
+    // Fallback to bare Unicode script name or ISO-15924 tag.
+    var bare_sc: opt[u8] = script::script_from_name(name);
+    when(bare_sc) {
+        on(sc) { return script::script_of(cp) == sc; }
+        * {}
+    };
+    return nil;
 };

@@ -98,7 +98,34 @@ fun canonical_order_vec(cps: vec[u32]): vec[u32] = {
     return out;
 };
 
-// UAX #15 Section 12 Stream-Safe Text Process: insert U+034F CGJ after 30 consecutive non-starters.
+// Compute packed NFD leading/trailing non-starter counts for UAX #15 Section 12 (UAX15-D4).
+fun nfd_nonstarter_info(cp: u32): int = {
+    if (cp < 128 or is_hangul_syllable(cp)) { return 0; };
+    var desc: int = tables::norm_nfd_desc(cp);
+    if (desc < 0) {
+        if (props::combining_class(cp) == 0) { return 0; };
+        return .bit_or(.shl(1, 8), .bit_or(.shl(1, 1), 1));
+    };
+    var off: int = .ushr(desc, 5);
+    var cnt: int = .bit_and(desc, 31);
+    var[mut] lead: int = 0;
+    var[mut] i: int = 0;
+    while (i < cnt and props::combining_class(tables::norm_pool_at(off + i)) != 0) {
+        lead = lead + 1;
+        i = i + 1;
+    };
+    var[mut] trail: int = 0;
+    var[mut] j: int = cnt - 1;
+    while (j >= 0 and props::combining_class(tables::norm_pool_at(off + j)) != 0) {
+        trail = trail + 1;
+        j = j - 1;
+    };
+    var[mut] all_ns: int = 0;
+    if (lead == cnt) { all_ns = 1; };
+    return .bit_or(.shl(lead, 8), .bit_or(.shl(trail, 1), all_ns));
+};
+
+// UAX #15 Section 12 (UAX15-D4) Stream-Safe Text Process using NFD leading/trailing non-starter counts.
 fun[exp] stream_safe_cps(cps[bor]: vec[u32]): vec[u32] = {
     var n: int = .len(cps);
     var[mut] out: vec[u32] = {};
@@ -107,18 +134,27 @@ fun[exp] stream_safe_cps(cps[bor]: vec[u32]): vec[u32] = {
     var[mut] i: int = 0;
     while (i < n) {
         var cp: u32 = cps[i];
-        var cc: u8 = props::combining_class(cp);
-        if (cc == 0) {
+        var info: int = nfd_nonstarter_info(cp);
+        var lead: int = .ushr(info, 8);
+        var trail: int = .bit_and(.ushr(info, 1), 127);
+        var all_ns: int = .bit_and(info, 1);
+        if (lead > 0 and non_starters + lead > 30) {
+            out.push(847);
             non_starters = 0;
-        } else {
-            if (non_starters >= 30) {
-                out.push(847);
-                non_starters = 0;
-            };
-            non_starters = non_starters + 1;
         };
         out.push(cp);
+        if (all_ns == 1) {
+            non_starters = non_starters + lead;
+        } else {
+            non_starters = trail;
+        };
         i = i + 1;
     };
     return out;
+};
+
+fun[exp] stream_safe(text: str): str = {
+    var cps: vec[u32] = utf8::decode_str(text);
+    var safe: vec[u32] = stream_safe_cps([bor]cps);
+    return utf8::encode_cps([bor]safe);
 };

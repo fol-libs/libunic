@@ -143,7 +143,7 @@ pro test_hangul_and_helpers(): int = {
     libunic::norm::canonical_order([mut, bor]marks, 0, 3);
     bad = bad + fail_if("canonical_order puts dot-below(220) before acute(230)", marks[0] == 97 and marks[1] == 803 and marks[2] == 769);
 
-    // stream_safe_cps inserts CGJ U+034F after 30 non-starters.
+    // stream_safe_cps & stream_safe (UAX #15 Section 12 D4).
     var[mut] long_marks: vec[u32] = { 97 };
     var[mut] m_i: int = 0;
     while (m_i < 35) {
@@ -152,6 +152,30 @@ pro test_hangul_and_helpers(): int = {
     };
     var safe: vec[u32] = libunic::norm::stream_safe_cps([bor]long_marks);
     bad = bad + fail_if("stream_safe inserts U+034F at index 31", .len(safe) == 37 and safe[31] == 847);
+
+    // 29 marks + U+0344 (NFD = U+0308 U+0301, 2 leading non-starters) -> CGJ before U+0344.
+    var[mut] precomp_ns: vec[u32] = { 97 };
+    m_i = 0;
+    while (m_i < 29) {
+        precomp_ns.push(769);
+        m_i = m_i + 1;
+    };
+    precomp_ns.push(836);
+    var safe_344: vec[u32] = libunic::norm::stream_safe_cps([bor]precomp_ns);
+    bad = bad + fail_if("stream_safe D4 29 marks + U+0344 inserts CGJ before U+0344", .len(safe_344) == 32 and safe_344[30] == 847 and safe_344[31] == 836);
+
+    // U+1F82 (NFD = U+03B1 + 3 trailing marks) + 28 marks -> CGJ before 28th mark.
+    var[mut] precomp_tr: vec[u32] = { 8066 };
+    m_i = 0;
+    while (m_i < 28) {
+        precomp_tr.push(769);
+        m_i = m_i + 1;
+    };
+    var safe_1f82: vec[u32] = libunic::norm::stream_safe_cps([bor]precomp_tr);
+    bad = bad + fail_if("stream_safe D4 U+1F82 (3 trailing) + 28 marks inserts CGJ at 28", .len(safe_1f82) == 30 and safe_1f82[28] == 847 and safe_1f82[29] == 769);
+
+    var safe_str: str = libunic::norm::stream_safe(libunic::utf8::encode_cps([bor]precomp_ns));
+    bad = bad + fail_if("stream_safe str wrapper & idempotency", safe_str == libunic::utf8::encode_cps([bor]safe_344) and libunic::norm::stream_safe(safe_str) == safe_str);
 
     // compat_decompose_cp on U+FB03 'ﬃ'.
     var[mut] ffi: vec[u32] = {};

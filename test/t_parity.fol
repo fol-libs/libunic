@@ -83,11 +83,12 @@ pro test_libftui_parity(): int = {
 pro test_libregx_parity_and_8_bugfixes(): int = {
     var[mut] bad: int = 0;
 
-    // libregx stepping & properties.
+    // libregx stepping, properties, and POSIX [:punct:] ASCII compatibility.
     var s: str = "Aé中🦀";
     var raw: vec[u8] = .str_bytes(s);
     bad = bad + fail_if("regx decode_at + decode_prev", libunic::utf8::decode_at([bor]raw, 6).cp == 129408 and libunic::utf8::decode_prev([bor]raw, 10).cp == 129408);
     bad = bad + fail_if("regx alpha/upper/lower/ci/space", libunic::props::is_alphabetic(233) and libunic::props::is_uppercase(201) and libunic::props::is_lowercase(233) and libunic::casing::cp_eq_ignore_case(201, 233, true) and libunic::casing::cp_eq_ignore_case(107, 8490, true) and libunic::props::is_white_space(160));
+    bad = bad + fail_if("regx POSIX punct ASCII symbols", libunic::props::match_prop(libunic::props::PROP_PUNCT, 43) and libunic::props::match_prop(libunic::props::PROP_PUNCT, 61) and libunic::props::match_prop(libunic::props::PROP_PUNCT, 36) and libunic::props::match_prop(libunic::props::PROP_PUNCT, 124) and libunic::props::match_prop(libunic::props::PROP_PUNCT, 126));
 
     // Explicit PLAN Section 3.2 8-bugfix assertions:
     // 1. Lone RI width == 1, pair == 2.

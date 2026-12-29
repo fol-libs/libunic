@@ -102,7 +102,10 @@ fun[exp] match_prop(prop_id: int, cp: u32): bol = {
         case(PROP_UPPER) { hit = is_uppercase(cp); }
         case(PROP_LOWER) { hit = is_lowercase(cp); }
         case(PROP_ALNUM) { hit = is_unicode_alnum(cp); }
-        case(PROP_PUNCT) { hit = is_punctuation(cp); }
+        case(PROP_PUNCT) {
+            if (cp < 128) { hit = is_ascii_punct(cp); }
+            else { hit = is_punctuation(cp); };
+        }
         case(PROP_CNTRL) { hit = is_control(cp); }
         case(PROP_GRAPH) { hit = is_unicode_graph(cp); }
         case(PROP_PRINT) { hit = is_unicode_print(cp); }

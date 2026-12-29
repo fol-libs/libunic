@@ -4,22 +4,6 @@ use std: pkg = {"std"};
 use scalar: loc = {"../scalar"};
 use tables: loc = {"../tables"};
 
-con[exp] SCRIPT_COMMON: u8 = 0;
-con[exp] SCRIPT_INHERITED: u8 = 1;
-con[exp] SCRIPT_UNKNOWN: u8 = 2;
-con[exp] SCRIPT_LATIN: u8 = 3;
-con[exp] SCRIPT_GREEK: u8 = 4;
-con[exp] SCRIPT_CYRILLIC: u8 = 5;
-con[exp] SCRIPT_ARABIC: u8 = 6;
-con[exp] SCRIPT_HEBREW: u8 = 7;
-con[exp] SCRIPT_DEVANAGARI: u8 = 8;
-con[exp] SCRIPT_THAI: u8 = 9;
-con[exp] SCRIPT_HAN: u8 = 10;
-con[exp] SCRIPT_HIRAGANA: u8 = 11;
-con[exp] SCRIPT_KATAKANA: u8 = 12;
-con[exp] SCRIPT_HANGUL: u8 = 13;
-con[exp] SCRIPT_COUNT: int = 171;
-
 fun[exp] script_of(cp: u32): u8 = {
     var c: int = scalar::from_u32(cp);
     if (c < 128) {

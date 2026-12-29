@@ -135,32 +135,66 @@ pro[exp] fold_into(out[mut, bor]: vec[u8], bytes[bor]: vec[u8]): non = {
     return;
 };
 
+// Pack UTF-8 encoding of `cp` into a single register int: len(3b) | b0(8b) | b1(8b) | b2(8b) | b3(8b).
+fun pack_utf8(cp: u32): int = {
+    var[mut] c: int = scalar::from_u32(cp);
+    if (not scalar::is_valid_scalar(cp)) { c = 65533; };
+    if (c < 128) {
+        return .bit_or(1, .shl(c, 3));
+    };
+    if (c < 2048) {
+        var b0: int = .bit_or(192, .ushr(c, 6));
+        var b1: int = .bit_or(128, .bit_and(c, 63));
+        return .bit_or(2, .bit_or(.shl(b0, 3), .shl(b1, 11)));
+    };
+    if (c < 65536) {
+        var b0: int = .bit_or(224, .ushr(c, 12));
+        var b1: int = .bit_or(128, .bit_and(.ushr(c, 6), 63));
+        var b2: int = .bit_or(128, .bit_and(c, 63));
+        return .bit_or(3, .bit_or(.shl(b0, 3), .bit_or(.shl(b1, 11), .shl(b2, 19))));
+    };
+    var b0: int = .bit_or(240, .ushr(c, 18));
+    var b1: int = .bit_or(128, .bit_and(.ushr(c, 12), 63));
+    var b2: int = .bit_or(128, .bit_and(.ushr(c, 6), 63));
+    var b3: int = .bit_or(128, .bit_and(c, 63));
+    return .bit_or(4, .bit_or(.shl(b0, 3), .bit_or(.shl(b1, 11), .bit_or(.shl(b2, 19), .shl(b3, 27)))));
+};
+
 fun[exp] fold_str(text: str): str = {
     var raw: vec[u8] = .str_bytes(text);
     var n: int = .len(raw);
-    var[mut] cps: vec[u32] = {};
-    cps.reserve(n);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
     var[mut] pos: int = 0;
     while (pos < n) {
         var b0: int = .widen(raw[pos]);
         if (b0 < 128) {
             if (b0 >= 65 and b0 <= 90) {
-                cps.push(scalar::to_u32(b0 + 32));
+                out.push(scalar::to_u8(b0 + 32));
             } else {
-                cps.push(scalar::to_u32(b0));
+                out.push(raw[pos]);
             };
             pos = pos + 1;
         } else {
             var step: utf8::Utf8Step = utf8::decode_at([bor]raw, pos);
             var m: CaseMap3 = fold_full(step.cp);
             var ml: int = .widen(m.len);
-            if (ml >= 1) { cps.push(m.c0); };
-            if (ml >= 2) { cps.push(m.c1); };
-            if (ml >= 3) { cps.push(m.c2); };
+            var[mut] k: int = 0;
+            while (k < ml) {
+                var[mut] cp_k: u32 = m.c0;
+                if (k == 1) { cp_k = m.c1; } else if (k == 2) { cp_k = m.c2; };
+                var pk: int = pack_utf8(cp_k);
+                var bl: int = .bit_and(pk, 7);
+                if (bl >= 1) { out.push(scalar::to_u8(.bit_and(.ushr(pk, 3), 255))); };
+                if (bl >= 2) { out.push(scalar::to_u8(.bit_and(.ushr(pk, 11), 255))); };
+                if (bl >= 3) { out.push(scalar::to_u8(.bit_and(.ushr(pk, 19), 255))); };
+                if (bl >= 4) { out.push(scalar::to_u8(.bit_and(.ushr(pk, 27), 255))); };
+                k = k + 1;
+            };
             if (step.len <= 0) { pos = pos + 1; } else { pos = pos + step.len; };
         };
     };
-    return utf8::encode_cps([bor]cps);
+    return .str_from_bytes(out);
 };
 
 fun[exp] to_lower_locale(text: str, loc: CaseLocale): str = {
@@ -181,9 +215,13 @@ fun[exp] to_upper(text: str): str = {
     return to_upper_locale(text, CaseLocale::Default);
 };
 
-fun[exp] to_title(text: str): str = {
+fun[exp] to_title_locale(text: str, loc: CaseLocale): str = {
     var raw: vec[u8] = .str_bytes(text);
-    return map_title_bytes([bor]raw);
+    return map_title_bytes([bor]raw, loc);
+};
+
+fun[exp] to_title(text: str): str = {
+    return to_title_locale(text, CaseLocale::Default);
 };
 
 fun[exp] eq_ignore_case(a: str, b: str): bol = {
