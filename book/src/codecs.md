@@ -41,7 +41,9 @@ var m: libunic::utf8::Utf8Scan = libunic::utf8::scan_at([bor]bad_surr, 0);
 ## UTF-16 & LSP 3.17 Offsets (`libunic::utf16`)
 
 - Surrogate helpers: `is_high_surrogate`, `is_low_surrogate`, `encode_surrogate_pair`, `decode_surrogate_pair`
+  - `decode_surrogate_pair(high, low)` distinguishes error kinds: `UnpairedLowSurrogate` when `high` is a low surrogate, `OutOfRange` when `high` is not a surrogate, and `UnpairedHighSurrogate` when `high` is a valid high surrogate paired with a non-low `low`.
 - Unit & byte codecs: `decode_unit_at`, `decode_strict`, `decode_lossy`, `decode_bytes`, `decode_bytes_lossy`, `push_cp_units`, `encode_str`, `encode_bytes`
+  - `decode_bytes` reports `UtfError.offset` and `UtfError.len` in **bytes** (scaling unit surrogate errors by `* 2` alongside `OddByteLength`).
 - LSP 3.17 line offset conversion:
   - `utf16_len_of_bytes(bytes[bor], start, end_ex): int`
   - `utf8_offset_to_utf16(line_bytes[bor], byte_offset): int`

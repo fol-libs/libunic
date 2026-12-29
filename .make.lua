@@ -42,15 +42,7 @@ local function grouped(n)
   return out
 end
 
-local function linkage(path)
-  local segments = oslo.run{ "readelf", "-l", path, capture = true }
-  if not segments.ok then return nil end
-  local dynamic = oslo.run{ "readelf", "-d", path, capture = true }
-  if (segments.out or ""):find("program interpreter") or (dynamic.out or ""):find("NEEDED") then
-    return "dynamic"
-  end
-  return "static"
-end
+local LIB_FILE = "lib" .. NAME .. ".a"
 
 local function report(path)
   local stat = oslo.fs.stat(path)
@@ -59,17 +51,10 @@ local function report(path)
 
   print("")
   print(oslo.ui.title(("%s %s   %s"):format(NAME, VERSION, megabytes)))
-  line("binary", path)
+  line("archive", path)
   line("size", megabytes .. dim("   " .. grouped(stat.size) .. " bytes"))
-
-  local kind = linkage(path)
-  if kind == "static" then
-    line("linking", oslo.ui.style("✓ static", { fg = "green" }) ..
-                    dim("   no runtime dependencies"))
-  elseif kind == "dynamic" then
-    line("linking", oslo.ui.style("dynamic", { fg = "yellow" }) ..
-                    dim("   needs a matching libc on the target machine"))
-  end
+  line("kind", oslo.ui.style("✓ static library", { fg = "green" }) ..
+               dim("   pure FOL, zero external dependencies"))
   print("")
 end
 
@@ -176,28 +161,47 @@ make.recipe{
 
 make.recipe{
   name = "build",
-  desc = "the binary",
+  desc = "the static library",
   run = function()
     sh.fol("code", "--profile", PROFILE, "build")
-    report(".fol/install/bin/" .. NAME)
+    report(".fol/install/lib/" .. LIB_FILE)
   end,
 }
 make.alias("b", "build")
 
 make.recipe{
-  name = "run",
-  desc = "run it: bare words pass through, flags go in --args",
-  params = { { "--args", desc = "a quoted argument string, for arguments starting with a dash" } },
+  name = "gen-ucd",
+  desc = "regenerate Unicode 16.0.0 tables from UCD",
+  params = {
+    { "--ucd-dir", desc = "path to UCD 16.0.0 directory (default: /tmp/ucd-16.0.0)" },
+    { "--only", desc = "regenerate a single table group (props|script|case|grapheme|width|norm|bidi|break)" },
+    { "--verify-only", type = "bool", desc = "only verify UCD SHA-256 digests without regenerating" },
+  },
   run = function(a)
-    local argv = { "code", "run", "--" }
-    for _, word in ipairs(a.rest or {}) do argv[#argv + 1] = word end
-    if type(a.args) == "string" then
-      for word in a.args:gmatch("%S+") do argv[#argv + 1] = word end
+    local dir = a.ucd_dir or a["ucd-dir"]
+    local argv = { "tools/gen_ucd.lua", "--ucd-dir", (type(dir) == "string" and dir ~= "") and dir or "/tmp/ucd-16.0.0" }
+    if type(a.only) == "string" and a.only ~= "" then
+      argv[#argv + 1] = "--only"
+      argv[#argv + 1] = a.only
     end
-    sh.fol(table.unpack(argv))
+    if a.verify_only or a["verify-only"] then
+      argv[#argv + 1] = "--verify-only"
+    end
+    sh.oslo(table.unpack(argv))
   end,
 }
-make.alias("r", "run")
+
+make.recipe{
+  name = "test-ucd",
+  desc = "run 100% official Unicode 16.0.0 UCD conformance suites",
+  params = {
+    { "--ucd-dir", desc = "path to UCD 16.0.0 directory (default: /tmp/ucd-16.0.0)" },
+  },
+  run = function(a)
+    local dir = a.ucd_dir or a["ucd-dir"]
+    sh.oslo("tools/run_ucd_conformance.lua", "--ucd-dir", (type(dir) == "string" and dir ~= "") and dir or "/tmp/ucd-16.0.0")
+  end,
+}
 
 make.recipe{
   name = "test",
@@ -258,19 +262,19 @@ make.alias("c", "compile")
 
 make.recipe{
   name = "install",
-  desc = "put the binary in $PREFIX/bin",
+  desc = "put the static library in $PREFIX/lib",
   deps = { "build" },
   run = function()
-    sh.install("-d", PREFIX .. "/bin")
-    sh.install("-m", "0755", ".fol/install/bin/" .. NAME, PREFIX .. "/bin/" .. NAME)
-    print("installed -> " .. PREFIX .. "/bin/" .. NAME)
+    sh.install("-d", PREFIX .. "/lib")
+    sh.install("-m", "0644", ".fol/install/lib/" .. LIB_FILE, PREFIX .. "/lib/" .. LIB_FILE)
+    print("installed -> " .. PREFIX .. "/lib/" .. LIB_FILE)
   end,
 }
 
 make.recipe{
   name = "uninstall",
-  desc = "take it back out of $PREFIX/bin",
-  run = function() sh.rm("-f", PREFIX .. "/bin/" .. NAME) end,
+  desc = "take it back out of $PREFIX/lib",
+  run = function() sh.rm("-f", PREFIX .. "/lib/" .. LIB_FILE) end,
 }
 
 make.recipe{ name = "verify", desc = "the whole local gate", deps = { "fmt-check", "check", "test" } }

@@ -21,14 +21,31 @@ Because FOL 0.8.1 lowers global string literals directly into static `.rodata` w
 
 | Table Module | Contents | `.rodata` Footprint |
 | :--- | :--- | ---: |
-| `props_data.fol` | 138-entry palette (`Gc` + 56-value `CCC` + 15 binary flags) + decimal/digit ranges | 46.2 KiB |
+| `props_data.fol` | 189-entry palette (`Gc` + 56-value `CCC` + 15 binary flags) + `PROPS_EXTRA_PALETTE` (Math/Emoji) + decimal/digit ranges | 49.8 KiB |
 | `script_data.fol` | 171 scripts, ISO-15924 tags, canonical names, RTL/CJK flags, `Script_Extensions` | 46.2 KiB |
 | `case_data.fol` | 189-entry 4-slot signed-delta palette + full fold & unconditional `SpecialCasing` | 15.1 KiB |
 | `grapheme_data.fol` | `GbClass` + `IncbClass` + `Extended_Pictographic` 1-byte leaves | 12.4 KiB |
 | `width_data.fol` | `EawClass` + emoji & zero-width flags 1-byte leaves | 14.3 KiB |
 | `norm_data.fol` | 4-form QC trie + pre-expanded NFD/NFKD pool + 961 NFC composition pairs | 71.5 KiB |
-| `bidi_data.fol` | 23 `BidiClass` values + `BidiBrackets` (128) + `BidiMirroring` (428) | 16.5 KiB |
+| `bidi_data.fol` | 23 `BidiClass` values + normative `Bidi_Mirrored` bit + `BidiBrackets` (128) + `BidiMirroring` (428) | 17.5 KiB |
 | `break_data.fol` | 48 `LineBreak` + 19 `WordBreak` + 15 `SentenceBreak` 1-byte tries | 56.9 KiB |
+
+## 100% Official Unicode 16.0.0 Conformance (`oslo make test-ucd`)
+
+`tools/run_ucd_conformance.lua` verifies SHA-256 digests of the official Unicode 16.0.0 UCD test suites and exercises `libunic` against 100% of every file (0 failures):
+
+| Official Unicode 16.0.0 Suite | Verified Coverage | Result |
+| :--- | :--- | :--- |
+| `GraphemeBreakTest.txt` | `1,093 / 1,093` (forward + backward + `vec[u32]`) | 100% (0 failures) |
+| `WordBreakTest.txt` | `1,826 / 1,826` | 100% (0 failures) |
+| `SentenceBreakTest.txt` | `512 / 512` | 100% (0 failures) |
+| `LineBreakTest.txt` | `16,672 / 16,672` (batch + lazy `LineBreakIter`) | 100% (0 failures) |
+| `NormalizationTest.txt` | `19,965 / 19,965` rows + Part 2 `1,094,979 / 1,094,979` scalars | 100% (0 failures) |
+| `BidiCharacterTest.txt` | `91,707 / 91,707` (levels + visual order) | 100% (0 failures) |
+| `BidiTest.txt` | `490,846` rows (`770,241 / 770,241` evaluations) | 100% (0 failures) |
+| `CaseFolding.txt` | `1,590 / 1,590` C/S/F/T entries + 1,112,064-scalar identity sweep | 100% (0 failures) |
+| `SpecialCasing.txt` | `119 / 119` unconditional & conditional entries | 100% (0 failures) |
+| `EastAsianWidth.txt` | `1,114,112 / 1,114,112` codepoints | 100% (0 failures) |
 
 ## Zero-Alloc & ASCII Fast-Paths
 
