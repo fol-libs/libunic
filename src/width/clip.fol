@@ -1,0 +1,127 @@
+// Display-width clipping, truncation, ClipIterator, and fixed-capacity ring GraphemeCache.
+
+typ[exp] ClipResult: rec = {
+    end_ex: int,
+    width: int,
+};
+
+typ[exp] ClipChunk: rec = {
+    start: int,
+    end_ex: int,
+    width: int,
+};
+
+typ[exp] ClipIterator: rec = {
+    bytes: vec[u8],
+    pos: int,
+    end_ex: int,
+    limit: int,
+    cfg: WidthConfig,
+};
+
+typ[exp] TruncatedText: rec = {
+    text: str,
+    width: int,
+};
+
+typ[exp] GraphemeCache: rec = {
+    buf: vec[u8],
+    idx: int,
+};
+
+fun span_has_newline(bytes[bor]: vec[u8], start: int, end_ex: int): bol = {
+    var[mut] i: int = start;
+    while (i < end_ex) {
+        var b: int = .widen(bytes[i]);
+        if (b == 10 or b == 13) { return true; };
+        i = i + 1;
+    };
+    return false;
+};
+
+fun[exp] clip_bytes(bytes[bor]: vec[u8], start: int, end_ex: int, limit: int, cfg: WidthConfig): ClipResult = {
+    var n: int = .len(bytes);
+    var[mut] pos: int = start;
+    if (pos < 0) { pos = 0; };
+    if (pos > n) { pos = n; };
+    var[mut] e: int = end_ex;
+    if (e < pos) { e = pos; };
+    if (e > n) { e = n; };
+    var[mut] used: int = 0;
+    while (pos < e) {
+        var g: grapheme::GraphemeSpan = grapheme::next_grapheme_range_with(bytes, pos, e, cfg.kitty_placeholder);
+        if (span_has_newline(bytes, g.start, g.end_ex)) { break; };
+        var gw: int = grapheme_width_with(bytes, [bor]g, cfg);
+        if (gw > 0 and used + gw > limit) { break; };
+        used = used + gw;
+        pos = g.end_ex;
+    };
+    return { end_ex = pos, width = used };
+};
+
+fun[exp] clip_iter_new(text: str, limit: int, cfg: WidthConfig): ClipIterator = {
+    var raw: vec[u8] = .str_bytes(text);
+    var n: int = .len(raw);
+    return { bytes = [mov]raw, pos = 0, end_ex = n, limit = limit, cfg = cfg };
+};
+
+pro[exp] clip_iter_next(it[mut, bor]: ClipIterator): opt[ClipChunk] = {
+    if (it.pos >= it.end_ex) { return nil; };
+    var start: int = it.pos;
+    var end_ex: int = it.end_ex;
+    var limit: int = it.limit;
+    var cfg: WidthConfig = it.cfg;
+    var g: grapheme::GraphemeSpan = grapheme::next_grapheme_range_with(
+        [bor]it.bytes,
+        start,
+        end_ex,
+        cfg.kitty_placeholder
+    );
+    if (span_has_newline([bor]it.bytes, g.start, g.end_ex)) {
+        it.pos = g.end_ex;
+        return { start = g.start, end_ex = g.end_ex, width = 0 };
+    };
+    var gw: int = grapheme_width_with([bor]it.bytes, [bor]g, cfg);
+    if (gw > limit) {
+        it.pos = g.end_ex;
+        return { start = g.start, end_ex = g.end_ex, width = gw };
+    };
+    var res: ClipResult = clip_bytes([bor]it.bytes, start, end_ex, limit, cfg);
+    it.pos = res.end_ex;
+    return { start = start, end_ex = res.end_ex, width = res.width };
+};
+
+fun[exp] truncate(text: str, limit: int, cfg: WidthConfig): TruncatedText = {
+    var raw: vec[u8] = .str_bytes(text);
+    var res: ClipResult = clip_bytes([bor]raw, 0, .len(raw), limit, cfg);
+    return { text = utf8::slice_str([bor]raw, 0, res.end_ex), width = res.width };
+};
+
+fun[exp] grapheme_cache_new(capacity: int): GraphemeCache = {
+    var[mut] cap: int = capacity;
+    if (cap <= 0) { cap = 8192; };
+    var[mut] buf: vec[u8] = {};
+    buf.reserve(cap);
+    var[mut] i: int = 0;
+    while (i < cap) {
+        buf.push(0);
+        i = i + 1;
+    };
+    return { buf = [mov]buf, idx = 0 };
+};
+
+pro[exp] grapheme_cache_put(c[mut, bor]: GraphemeCache, text: str): str = {
+    var raw: vec[u8] = .str_bytes(text);
+    var n: int = .len(raw);
+    var cap: int = .len(c.buf);
+    if (n == 0 or n > cap) { return text; };
+    if (c.idx + n > cap) { c.idx = 0; };
+    var start: int = c.idx;
+    var[mut] i: int = 0;
+    while (i < n) {
+        c.buf[start + i] = raw[i];
+        i = i + 1;
+    };
+    c.idx = start + n;
+    return utf8::slice_str([bor]c.buf, start, start + n);
+};

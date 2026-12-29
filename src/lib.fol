@@ -9,6 +9,9 @@ use[exp] utf32: loc = {"utf32"};
 use[exp] props: loc = {"props"};
 use[exp] script: loc = {"script"};
 use[exp] casing: loc = {"casing"};
+use[exp] grapheme: loc = {"grapheme"};
+use[exp] width: loc = {"width"};
+use[exp] category: loc = {"category"};
 
 con[exp] VERSION: str = "0.1.0";
 con[exp] UNICODE_VERSION: str = "16.0.0";

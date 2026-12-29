@@ -1,0 +1,373 @@
+// UAX #11 East Asian Width and UTS #51 Emoji terminal display width calculation.
+
+use std: pkg = {"std"};
+use scalar: loc = {"../scalar"};
+use utf8: loc = {"../utf8"};
+use tables: loc = {"../tables"};
+use grapheme: loc = {"../grapheme"};
+
+typ[exp] EawClass: ent = {
+    con Neutral;
+    con Narrow;
+    con Halfwidth;
+    con Ambiguous;
+    con Wide;
+    con Fullwidth;
+};
+
+typ[exp] WidthMethod: ent = {
+    con Unicode;
+    con Wcwidth;
+    con NoZwj;
+};
+
+typ[exp] AmbiguousWidth: ent = {
+    con Narrow;
+    con Wide;
+};
+
+typ[exp] WidthConfig: rec = {
+    method: WidthMethod,
+    ambiguous: AmbiguousWidth,
+    kitty_placeholder: bol,
+    control_neg_one: bol,
+};
+
+fun[exp] default_config(): WidthConfig = {
+    return {
+        method = WidthMethod::Unicode,
+        ambiguous = AmbiguousWidth::Narrow,
+        kitty_placeholder = true,
+        control_neg_one = false,
+    };
+};
+
+fun[exp] cjk_config(): WidthConfig = {
+    return {
+        method = WidthMethod::Unicode,
+        ambiguous = AmbiguousWidth::Wide,
+        kitty_placeholder = true,
+        control_neg_one = false,
+    };
+};
+
+fun[exp] wcwidth_config(): WidthConfig = {
+    return {
+        method = WidthMethod::Wcwidth,
+        ambiguous = AmbiguousWidth::Narrow,
+        kitty_placeholder = true,
+        control_neg_one = true,
+    };
+};
+
+fun[exp] eaw_class(cp: u32): EawClass = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) {
+        if (c >= 32 and c <= 126) { return EawClass::Narrow; };
+        return EawClass::Neutral;
+    };
+    when(.bit_and(tables::width_packed(cp), 7)) {
+        case(1) { return EawClass::Narrow; }
+        case(2) { return EawClass::Halfwidth; }
+        case(3) { return EawClass::Ambiguous; }
+        case(4) { return EawClass::Wide; }
+        case(5) { return EawClass::Fullwidth; }
+        * { return EawClass::Neutral; }
+    };
+};
+
+fun[exp] is_zero_width(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) {
+        return c < 32 or c == 127;
+    };
+    if (c >= 128 and c <= 159) { return true; };
+    return .bit_and(tables::width_packed(cp), 64) != 0;
+};
+
+fun[exp] is_east_asian_wide(cp: u32): bol = {
+    if (cp < 128) { return false; };
+    var p: int = tables::width_packed(cp);
+    if (.bit_and(p, 64) != 0) { return false; };
+    var eaw: int = .bit_and(p, 7);
+    return eaw == 4 or eaw == 5;
+};
+
+fun[exp] is_emoji_presentation(cp: u32): bol = {
+    if (cp < 128) { return false; };
+    return .bit_and(tables::width_packed(cp), 8) != 0;
+};
+
+fun[exp] is_extended_pictographic(cp: u32): bol = {
+    if (cp < 128) { return false; };
+    return .bit_and(tables::width_packed(cp), 16) != 0;
+};
+
+fun[exp] is_skin_tone(cp: u32): bol = {
+    return cp >= 127995 and cp <= 127999;
+};
+
+fun[exp] is_regional_indicator(cp: u32): bol = {
+    return cp >= 127462 and cp <= 127487;
+};
+
+fun[exp] clamp_wcwidth(w: int): int = {
+    if (w < -1) { return -1; };
+    if (w > 2) { return 2; };
+    return w;
+};
+
+thm[exp] wcwidth_range(w: int):
+-1 <= clamp_wcwidth(w) and clamp_wcwidth(w) <= 2 = prf {
+    unf clamp_wcwidth;
+    lia;
+};
+
+fun[exp] char_width_with(cp: u32, cfg: WidthConfig): int = {
+    var c: int = scalar::from_u32(cp);
+    if (c >= 32 and c <= 126) { return 1; };
+    if (c == 0) { return 0; };
+    if (c < 32 or (c >= 127 and c <= 159)) {
+        if (cfg.control_neg_one) { return -1; };
+        return 0;
+    };
+    if (cfg.kitty_placeholder and cp == grapheme::KITTY_PLACEHOLDER_CP) {
+        return 1;
+    };
+    var p: int = tables::width_packed(cp);
+    if (.bit_and(p, 64) != 0) { return 0; };
+    if (.bit_and(p, 8) != 0) { return 2; };
+    var eaw: int = .bit_and(p, 7);
+    if (eaw == 4 or eaw == 5) { return 2; };
+    if (eaw == 3) {
+        when(cfg.ambiguous) {
+            is(AmbiguousWidth::Wide) { return 2; }
+            is(AmbiguousWidth::Narrow) { return 1; }
+        };
+    };
+    return 1;
+};
+
+fun[exp] char_width(cp: u32): int = {
+    return scalar::clamp_display_width(char_width_with(cp, default_config()));
+};
+
+fun[exp] wcwidth(cp: u32): int = {
+    return clamp_wcwidth(char_width_with(cp, wcwidth_config()));
+};
+
+fun is_printable_ascii_range(bytes[bor]: vec[u8], start: int, end_ex: int): bol = {
+    var[mut] i: int = start;
+    while (i < end_ex) {
+        var b: int = .widen(bytes[i]);
+        if (b < 32 or b > 126) { return false; };
+        i = i + 1;
+    };
+    return true;
+};
+
+fun decode_step_clamped(bytes[bor]: vec[u8], pos: int, end_ex: int): utf8::Utf8Step = {
+    if (pos >= end_ex) { return { cp = scalar::REPLACEMENT_CHAR, len = 0, valid = false }; };
+    var b0: int = .widen(bytes[pos]);
+    if (b0 < 128) { return { cp = scalar::to_u32(b0), len = 1, valid = true }; };
+    var sc: utf8::Utf8Scan = utf8::scan_range(bytes, pos, end_ex);
+    when(sc.kind) {
+        is(utf8::ScanKind::Whole) { return { cp = sc.cp, len = sc.len, valid = true }; }
+        is(utf8::ScanKind::Malformed) {
+            if (sc.len <= 0) { return { cp = scalar::REPLACEMENT_CHAR, len = 1, valid = false }; };
+            return { cp = scalar::REPLACEMENT_CHAR, len = sc.len, valid = false };
+        }
+        is(utf8::ScanKind::Partial) { return { cp = scalar::REPLACEMENT_CHAR, len = end_ex - pos, valid = false }; }
+    };
+};
+
+fun grapheme_width_unicode_range(bytes[bor]: vec[u8], start: int, end_ex: int, cfg: WidthConfig): int = {
+    var[mut] width: int = 0;
+    var[mut] has_text_vs: bol = false;
+    var[mut] has_emoji_vs: bol = false;
+    var[mut] has_emoji_pres: bol = false;
+    var[mut] has_ext_pict: bol = false;
+    var[mut] has_keycap: bol = false;
+    var[mut] ri_count: int = 0;
+    var[mut] pos: int = start;
+    while (pos < end_ex) {
+        var step: utf8::Utf8Step = decode_step_clamped(bytes, pos, end_ex);
+        var cp: u32 = step.cp;
+        if (cfg.kitty_placeholder and cp == grapheme::KITTY_PLACEHOLDER_CP) { return 1; };
+        if (cp == 65038) { has_text_vs = true; };
+        if (cp == 65039) { has_emoji_vs = true; };
+        if (cp == 8419) { has_keycap = true; };
+        if (is_emoji_presentation(cp)) { has_emoji_pres = true; };
+        if (is_extended_pictographic(cp)) { has_ext_pict = true; };
+        if (is_regional_indicator(cp)) { ri_count = ri_count + 1; };
+        var w: int = char_width_with(cp, cfg);
+        if (w > width) { width = w; };
+        if (step.len <= 0) { pos = pos + 1; } else { pos = pos + step.len; };
+    };
+    if (has_text_vs) {
+        if (has_emoji_pres) { return 1; };
+        if (width <= 0) { return 0; };
+        if (width > 1) { return width; };
+        return 1;
+    };
+    if ((has_emoji_vs and (has_ext_pict or has_keycap)) or has_emoji_pres or ri_count == 2) {
+        if (width > 2) { return width; };
+        return 2;
+    };
+    return width;
+};
+
+fun width_wcwidth_range(bytes[bor]: vec[u8], start: int, end_ex: int, cfg: WidthConfig): int = {
+    var[mut] total: int = 0;
+    var[mut] pos: int = start;
+    while (pos < end_ex) {
+        var step: utf8::Utf8Step = decode_step_clamped(bytes, pos, end_ex);
+        var cp: u32 = step.cp;
+        if (is_skin_tone(cp)) {
+            total = total + 2;
+        } else {
+            var w: int = char_width_with(cp, cfg);
+            if (w > 0) { total = total + w; };
+        };
+        if (step.len <= 0) { pos = pos + 1; } else { pos = pos + step.len; };
+    };
+    return total;
+};
+
+fun width_unicode_range(bytes[bor]: vec[u8], start: int, end_ex: int, cfg: WidthConfig): int = {
+    var[mut] total: int = 0;
+    var[mut] pos: int = start;
+    while (pos < end_ex) {
+        var g: grapheme::GraphemeSpan = grapheme::next_grapheme_range_with(bytes, pos, end_ex, cfg.kitty_placeholder);
+        total = total + grapheme_width_with(bytes, [bor]g, cfg);
+        pos = g.end_ex;
+    };
+    return total;
+};
+
+fun width_no_zwj_range(bytes[bor]: vec[u8], start: int, end_ex: int, cfg: WidthConfig): int = {
+    var uni_cfg: WidthConfig = {
+        method = WidthMethod::Unicode,
+        ambiguous = cfg.ambiguous,
+        kitty_placeholder = cfg.kitty_placeholder,
+        control_neg_one = cfg.control_neg_one,
+    };
+    var[mut] total: int = 0;
+    var[mut] seg_start: int = start;
+    var[mut] pos: int = start;
+    while (pos < end_ex) {
+        var step: utf8::Utf8Step = decode_step_clamped(bytes, pos, end_ex);
+        if (step.cp == 8205) {
+            if (pos > seg_start) {
+                total = total + width_unicode_range(bytes, seg_start, pos, uni_cfg);
+            };
+            seg_start = pos + step.len;
+        };
+        if (step.len <= 0) { pos = pos + 1; } else { pos = pos + step.len; };
+    };
+    if (end_ex > seg_start) {
+        total = total + width_unicode_range(bytes, seg_start, end_ex, uni_cfg);
+    };
+    return total;
+};
+
+fun[exp] grapheme_width_with(bytes[bor]: vec[u8], g[bor]: grapheme::GraphemeSpan, cfg: WidthConfig): int = {
+    if (g.cp_count <= 0 or g.end_ex <= g.start) { return 0; };
+    if (g.cp_count == 1) {
+        var cp: u32 = g.first_cp;
+        if (cp >= 32 and cp < 127) { return 1; };
+        when(cfg.method) {
+            is(WidthMethod::Wcwidth) {
+                if (is_skin_tone(cp)) { return 2; };
+            }
+            * {}
+        };
+        var w: int = char_width_with(cp, cfg);
+        if (w < 0) { return 0; };
+        return w;
+    };
+    when(cfg.method) {
+        is(WidthMethod::Wcwidth) { return width_wcwidth_range(bytes, g.start, g.end_ex, cfg); }
+        is(WidthMethod::NoZwj) { return width_no_zwj_range(bytes, g.start, g.end_ex, cfg); }
+        is(WidthMethod::Unicode) { return grapheme_width_unicode_range(bytes, g.start, g.end_ex, cfg); }
+    };
+};
+
+fun[exp] grapheme_width(bytes[bor]: vec[u8], g[bor]: grapheme::GraphemeSpan): int = {
+    return grapheme_width_with(bytes, g, default_config());
+};
+
+// Display width of a single pre-segmented scalar cluster (`libbuzz` adapter).
+fun[exp] cluster_width_cps(cps[bor]: vec[u32], grapheme_mode: bol): int = {
+    var n: int = .len(cps);
+    if (n <= 0) { return 0; };
+    var cfg: WidthConfig = default_config();
+    if (not grapheme_mode) {
+        var[mut] sum: int = 0;
+        var[mut] i: int = 0;
+        while (i < n) {
+            sum = sum + char_width(cps[i]);
+            i = i + 1;
+        };
+        return sum;
+    };
+    var[mut] width: int = 0;
+    var[mut] has_text_vs: bol = false;
+    var[mut] has_emoji_vs: bol = false;
+    var[mut] has_emoji_pres: bol = false;
+    var[mut] has_ext_pict: bol = false;
+    var[mut] has_keycap: bol = false;
+    var[mut] ri_count: int = 0;
+    var[mut] i: int = 0;
+    while (i < n) {
+        var cp: u32 = cps[i];
+        if (cp == grapheme::KITTY_PLACEHOLDER_CP) { return 1; };
+        if (cp == 65038) { has_text_vs = true; };
+        if (cp == 65039) { has_emoji_vs = true; };
+        if (cp == 8419) { has_keycap = true; };
+        if (is_emoji_presentation(cp)) { has_emoji_pres = true; };
+        if (is_extended_pictographic(cp)) { has_ext_pict = true; };
+        if (is_regional_indicator(cp)) { ri_count = ri_count + 1; };
+        var w: int = char_width_with(cp, cfg);
+        if (w > width) { width = w; };
+        i = i + 1;
+    };
+    if (has_text_vs) {
+        if (has_emoji_pres) { return 1; };
+        if (width <= 0) { return 0; };
+        return width;
+    };
+    if ((has_emoji_vs and (has_ext_pict or has_keycap)) or has_emoji_pres or ri_count == 2) {
+        if (width > 2) { return width; };
+        return 2;
+    };
+    return width;
+};
+
+fun[exp] str_width_range(bytes[bor]: vec[u8], start: int, end_ex: int, cfg: WidthConfig): int = {
+    var n: int = .len(bytes);
+    var[mut] s: int = start;
+    var[mut] e: int = end_ex;
+    if (s < 0) { s = 0; };
+    if (s > n) { s = n; };
+    if (e < s) { e = s; };
+    if (e > n) { e = n; };
+    if (e <= s) { return 0; };
+    if (is_printable_ascii_range(bytes, s, e)) {
+        return e - s;
+    };
+    when(cfg.method) {
+        is(WidthMethod::Wcwidth) { return width_wcwidth_range(bytes, s, e, cfg); }
+        is(WidthMethod::NoZwj) { return width_no_zwj_range(bytes, s, e, cfg); }
+        is(WidthMethod::Unicode) { return width_unicode_range(bytes, s, e, cfg); }
+    };
+};
+
+fun[exp] str_width_with(text: str, cfg: WidthConfig): int = {
+    var raw: vec[u8] = .str_bytes(text);
+    return str_width_range([bor]raw, 0, .len(raw), cfg);
+};
+
+fun[exp] str_width(text: str): int = {
+    return str_width_with(text, default_config());
+};

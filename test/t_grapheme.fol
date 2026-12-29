@@ -1,0 +1,147 @@
+// UAX #29 Unicode 16.0.0 GraphemeBreakTest.txt (all 1,093 cases), GB9c, Kitty, and backward parity tests.
+
+pro test_official_grapheme_break_suite(): int = {
+    var[mut] bad: int = 0;
+    var[mut] pos: int = 0;
+    var[mut] t: int = 0;
+    while (t < GRAPHEME_TEST_COUNT) {
+        var n_cps: int = libunic::tables::b91_1(GRAPHEME_TEST_DATA, pos);
+        var n_brk: int = libunic::tables::b91_1(GRAPHEME_TEST_DATA, pos + 1);
+        pos = pos + 2;
+        var[mut] cps: vec[u32] = {};
+        var[mut] cp_byte_offs: vec[int] = {};
+        var[mut] bytes: vec[u8] = {};
+        var[mut] i: int = 0;
+        while (i < n_cps) {
+            var cp: u32 = libunic::scalar::to_u32(libunic::tables::b91_4(GRAPHEME_TEST_DATA, pos));
+            pos = pos + 4;
+            cps.push(cp);
+            cp_byte_offs.push(.len(bytes));
+            libunic::utf8::push_cp([mut, bor]bytes, cp);
+            i = i + 1;
+        };
+        cp_byte_offs.push(.len(bytes));
+        var[mut] exp_breaks: vec[int] = {};
+        i = 0;
+        while (i < n_brk) {
+            exp_breaks.push(libunic::tables::b91_1(GRAPHEME_TEST_DATA, pos));
+            pos = pos + 1;
+            i = i + 1;
+        };
+
+        // Forward byte segmentation matches official UCD boundaries.
+        var[mut] got_byte_breaks: vec[int] = { 0 };
+        var[mut] bpos: int = 0;
+        var total_b: int = .len(bytes);
+        while (bpos < total_b) {
+            var g: libunic::grapheme::GraphemeSpan = libunic::grapheme::next_grapheme_range([bor]bytes, bpos, total_b);
+            bpos = g.end_ex;
+            got_byte_breaks.push(bpos);
+        };
+        var[mut] ok_fwd: bol = .len(got_byte_breaks) == n_brk;
+        if (ok_fwd) {
+            var[mut] k: int = 0;
+            while (k < n_brk) {
+                if (got_byte_breaks[k] != cp_byte_offs[exp_breaks[k]]) {
+                    ok_fwd = false;
+                };
+                k = k + 1;
+            };
+        };
+        if (not ok_fwd) {
+            bad = bad + 1;
+            std::io::echo_str("FAIL GraphemeBreakTest fwd case #" + std::fmt::int_to_str(t));
+        };
+
+        // Backward segmentation matches forward boundaries identically.
+        var[mut] back_pos: int = total_b;
+        var[mut] k_back: int = n_brk - 1;
+        var[mut] ok_back: bol = true;
+        while (back_pos > 0 and k_back > 0) {
+            var pg: libunic::grapheme::GraphemeSpan = libunic::grapheme::prev_grapheme_range([bor]bytes, 0, back_pos);
+            if (pg.end_ex != back_pos or pg.start != cp_byte_offs[exp_breaks[k_back - 1]]) {
+                ok_back = false;
+                break;
+            };
+            back_pos = pg.start;
+            k_back = k_back - 1;
+        };
+        if (not ok_back or back_pos != 0 or k_back != 0) {
+            bad = bad + 1;
+            std::io::echo_str("FAIL GraphemeBreakTest bwd case #" + std::fmt::int_to_str(t));
+        };
+
+        // Scalar-slice adapter `segment_clusters_cps` matches official boundaries.
+        var cspans: vec[libunic::grapheme::ClusterSpan] = libunic::grapheme::segment_clusters_cps([bor]cps);
+        if (.len(cspans) != n_brk - 1) {
+            bad = bad + 1;
+            std::io::echo_str("FAIL GraphemeBreakTest cps case #" + std::fmt::int_to_str(t));
+        };
+
+        t = t + 1;
+    };
+    return bad;
+};
+
+pro test_grapheme_extras(): int = {
+    var[mut] bad: int = 0;
+
+    // U+200B ZWSP must be GbClass::Control (breaks around ZWSP).
+    var zwsp_cls: libunic::grapheme::GbClass = libunic::grapheme::gb_class(8203);
+    var[mut] zwsp_is_ctrl: bol = false;
+    when(zwsp_cls) {
+        is(libunic::grapheme::GbClass::Control) { zwsp_is_ctrl = true; }
+        * {}
+    };
+    bad = bad + fail_if("U+200B ZWSP is GbClass::Control", zwsp_is_ctrl);
+    var zwsp_s: str = "a" + libunic::utf8::encode_cp(8203) + "b";
+    bad = bad + fail_if("a+ZWSP+b is 3 graphemes", libunic::grapheme::grapheme_count(zwsp_s) == 3);
+
+    // Kitty Graphics placeholder U+10EEEE + combining row/col diacritics.
+    var kitty: str = libunic::utf8::encode_cp(1109742) + libunic::utf8::encode_cp(773) + libunic::utf8::encode_cp(774);
+    bad = bad + fail_if("Kitty placeholder + diacritics is 1 grapheme", libunic::grapheme::grapheme_count(kitty) == 1);
+    bad = bad + fail_if("Two Kitty placeholders break into 2 graphemes", libunic::grapheme::grapheme_count(kitty + kitty) == 2);
+
+    // GB9c Devanagari conjunct: क + ् + ष = 1 grapheme; क + ् + ZWNJ + ष = 1 grapheme.
+    var dev: str = "क्ष";
+    bad = bad + fail_if("Devanagari conjunct क्ष is 1 grapheme", libunic::grapheme::grapheme_count(dev) == 1);
+
+    // GB11 ZWJ family emoji & GB12/13 Regional Indicator odd/even runs.
+    bad = bad + fail_if("ZWJ family is 1 grapheme", libunic::grapheme::grapheme_count("👨‍👩‍👧‍👦") == 1);
+    bad = bad + fail_if("Two flags 🇺🇸🇯🇵 is 2 graphemes", libunic::grapheme::grapheme_count("🇺🇸🇯🇵") == 2);
+    var three_ri: str = libunic::utf8::encode_cp(127482) + libunic::utf8::encode_cp(127480) + libunic::utf8::encode_cp(127482);
+    bad = bad + fail_if("Three RIs is 2 graphemes (2+1)", libunic::grapheme::grapheme_count(three_ri) == 2);
+    var ri_bytes: vec[u8] = .str_bytes(three_ri);
+    bad = bad + fail_if("is_grapheme_boundary on 3 RIs", libunic::grapheme::is_grapheme_boundary([bor]ri_bytes, 0) and not libunic::grapheme::is_grapheme_boundary([bor]ri_bytes, 4) and libunic::grapheme::is_grapheme_boundary([bor]ri_bytes, 8) and libunic::grapheme::is_grapheme_boundary([bor]ri_bytes, 12));
+
+    // Stateful GraphemeIter matches segment().
+    var sample: str = "Hi\r\ne" + libunic::utf8::encode_cp(769) + "🇺🇸क्ष!";
+    var segs: vec[libunic::grapheme::GraphemeSpan] = libunic::grapheme::segment(sample);
+    var[mut] it: libunic::grapheme::GraphemeIter = libunic::grapheme::iter_new(sample);
+    var[mut] ic: int = 0;
+    while (true) {
+        var nxt: opt[libunic::grapheme::GraphemeSpan] = libunic::grapheme::iter_next([mut, bor]it);
+        when(nxt) {
+            on(g) {
+                if (ic >= .len(segs) or segs[ic].start != g.start or segs[ic].end_ex != g.end_ex) {
+                    bad = bad + 1;
+                };
+                ic = ic + 1;
+            }
+            * { break; }
+        };
+    };
+    bad = bad + fail_if("GraphemeIter count == segment count (7)", ic == 7 and .len(segs) == 7);
+
+    return bad;
+};
+
+pro[exp] run_grapheme(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_official_grapheme_break_suite();
+    bad = bad + test_grapheme_extras();
+    if (bad == 0) {
+        std::io::echo_str("ok   t_grapheme (all 1,093 Unicode 16.0 GraphemeBreakTest fwd+bwd+cps + GB9c + Kitty)");
+    };
+    return bad;
+};

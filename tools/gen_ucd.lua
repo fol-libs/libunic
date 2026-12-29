@@ -724,6 +724,195 @@ local function gen_case()
   ))
 end
 
+-- Phase 3: UAX #29 Grapheme_Cluster_Break + InCB + Extended_Pictographic.
+local function gen_grapheme()
+  local GB_MAP = {
+    Other = 0, CR = 1, LF = 2, Control = 3, Extend = 4, ZWJ = 5,
+    Regional_Indicator = 6, Prepend = 7, SpacingMark = 8,
+    L = 9, V = 10, T = 11, LV = 12, LVT = 13,
+  }
+  local INCB_MAP = { None = 0, Consonant = 1, Linker = 2, Extend = 3 }
+
+  local gb = {}
+  local incb = {}
+  local extpict = {}
+
+  parse_ranges("auxiliary/GraphemeBreakProperty.txt", function(lo, hi, val)
+    local id = assert(GB_MAP[val], "unknown GCB: " .. val)
+    for c = lo, hi do gb[c] = id end
+  end)
+
+  for _, raw in ipairs(read_lines("DerivedCoreProperties.txt")) do
+    local line = raw:gsub("#.*$", "")
+    local range_s, prop_s, val_s = line:match("^%s*([0-9A-Fa-f%.]+)%s*;%s*InCB%s*;%s*([%w_]+)")
+    if range_s and prop_s then
+      local id = assert(INCB_MAP[prop_s], "unknown InCB: " .. prop_s)
+      local lo_s, hi_s = range_s:match("^([0-9A-Fa-f]+)%.%.([0-9A-Fa-f]+)$")
+      local lo = tonumber(lo_s or range_s, 16)
+      local hi = tonumber(hi_s or range_s, 16)
+      for c = lo, hi do incb[c] = id end
+    end
+  end
+
+  parse_ranges("emoji/emoji-data.txt", function(lo, hi, val)
+    if val == "Extended_Pictographic" then
+      for c = lo, hi do extpict[c] = 1 end
+    end
+  end)
+
+  for c = 0x40000, 0xDFFFF do
+    assert((gb[c] or 0) == 0 and (incb[c] or 0) == 0 and (extpict[c] or 0) == 0, "unexpected gb in planes 4..13")
+  end
+  for c = 0xF0000, 0x10FFFF do
+    assert((gb[c] or 0) == 0 and (incb[c] or 0) == 0 and (extpict[c] or 0) == 0, "unexpected gb in planes 15..16")
+  end
+
+  local palette = {}
+  local pal_map = {}
+  local function pal_id(cp)
+    local g = gb[cp] or 0
+    local ep = extpict[cp] or 0
+    if g == 0 and ep == 1 then g = 14 end
+    local ic = incb[cp] or 0
+    local v = g | (ic << 4) | (ep << 6)
+    local id = pal_map[v]
+    if not id then
+      id = #palette
+      palette[#palette + 1] = v
+      pal_map[v] = id
+    end
+    return id
+  end
+
+  local s1, s2, s3, sb_count, blk_count = build_trie3(pal_id, 1)
+  assert(#palette <= 91, "grapheme palette exceeds 1-byte Base91: " .. tostring(#palette))
+
+  local pal_parts = {}
+  for idx = 1, #palette do pal_parts[idx] = enc2(palette[idx]) end
+  local pal_s = table.concat(pal_parts)
+  local total_bytes = #pal_s + #s1 + #s2 + #s3
+
+  local out = {
+    ("// Generated from Unicode %s UCD (palette=%d, sb=%d, blk=%d, bytes=%d)."):format(
+      manifest.version, #palette, sb_count, blk_count, total_bytes
+    ),
+    "",
+    emit_str_const("GRAPHEME_PALETTE", pal_s),
+    emit_str_const("GRAPHEME_S1", s1),
+    emit_str_const("GRAPHEME_S2", s2),
+    emit_str_const("GRAPHEME_S3", s3),
+    "",
+    "fun[exp] grapheme_packed(cp: u32): int = {",
+    "    var cc: int = compact_cp(cp);",
+    "    if (cc < 0) { return 0; };",
+    "    var pid: int = trie3_get1(GRAPHEME_S1, GRAPHEME_S2, GRAPHEME_S3, cc);",
+    "    return b91_2(GRAPHEME_PALETTE, pid * 2);",
+    "};",
+    "",
+  }
+  write_fol(out_dir .. "/grapheme_data.fol", table.concat(out, "\n"))
+  print(("  grapheme_data.fol: palette=%d, sb=%d, blk=%d (%.1f KiB)"):format(
+    #palette, sb_count, blk_count, total_bytes / 1024
+  ))
+end
+
+-- Phase 3: UAX #11 EastAsianWidth + UTS #51 Emoji + ZeroWidth flags.
+local function gen_width()
+  local EAW_MAP = { N = 0, Na = 1, H = 2, A = 3, W = 4, F = 5 }
+  local eaw = {}
+  local fl = {}
+
+  parse_ranges("EastAsianWidth.txt", function(lo, hi, val)
+    local id = assert(EAW_MAP[val], "unknown EAW: " .. val)
+    for c = lo, hi do eaw[c] = id end
+  end)
+
+  parse_ranges("emoji/emoji-data.txt", function(lo, hi, val)
+    local bit = 0
+    if val == "Emoji_Presentation" then bit = 8
+    elseif val == "Extended_Pictographic" then bit = 16
+    elseif val == "Emoji_Modifier" then bit = 32
+    end
+    if bit ~= 0 then
+      for c = lo, hi do
+        if not (bit == 8 and c >= 0x1F1E6 and c <= 0x1F1FF) then
+          fl[c] = (fl[c] or 0) | bit
+        end
+      end
+    end
+  end)
+
+  parse_ranges("extracted/DerivedGeneralCategory.txt", function(lo, hi, val)
+    if val == "Mn" or val == "Me" or val == "Cf" then
+      for c = lo, hi do fl[c] = (fl[c] or 0) | 64 end
+    end
+  end)
+
+  parse_ranges("DerivedCoreProperties.txt", function(lo, hi, val)
+    if val == "Default_Ignorable_Code_Point" then
+      for c = lo, hi do fl[c] = (fl[c] or 0) | 64 | 128 end
+    end
+  end)
+
+  -- Hangul Jamo medial vowels and trailing consonants have zero display width.
+  for c = 0x1160, 0x11FF do fl[c] = (fl[c] or 0) | 64 end
+  for c = 0xD7B0, 0xD7FF do fl[c] = (fl[c] or 0) | 64 end
+
+  for c = 0x40000, 0xDFFFF do
+    assert((eaw[c] or 0) == 0 and (fl[c] or 0) == 0, "unexpected width in planes 4..13")
+  end
+  for c = 0xF0000, 0x10FFFF do
+    assert((fl[c] or 0) == 0, "unexpected width flag in planes 15..16")
+  end
+
+  local palette = {}
+  local pal_map = {}
+  local function pal_id(cp)
+    local v = (eaw[cp] or 0) | (fl[cp] or 0)
+    local id = pal_map[v]
+    if not id then
+      id = #palette
+      palette[#palette + 1] = v
+      pal_map[v] = id
+    end
+    return id
+  end
+
+  local s1, s2, s3, sb_count, blk_count = build_trie3(pal_id, 1)
+  assert(#palette <= 91, "width palette exceeds 1-byte Base91: " .. tostring(#palette))
+
+  local pal_parts = {}
+  for idx = 1, #palette do pal_parts[idx] = enc2(palette[idx]) end
+  local pal_s = table.concat(pal_parts)
+  local total_bytes = #pal_s + #s1 + #s2 + #s3
+
+  local out = {
+    ("// Generated from Unicode %s UCD (palette=%d, sb=%d, blk=%d, bytes=%d)."):format(
+      manifest.version, #palette, sb_count, blk_count, total_bytes
+    ),
+    "",
+    emit_str_const("WIDTH_PALETTE", pal_s),
+    emit_str_const("WIDTH_S1", s1),
+    emit_str_const("WIDTH_S2", s2),
+    emit_str_const("WIDTH_S3", s3),
+    "",
+    "fun[exp] width_packed(cp: u32): int = {",
+    "    var cc: int = compact_cp(cp);",
+    "    if (cc < 0) {",
+    "        if (is_pua_plane(cp)) { return 3; };",
+    "        return 0;",
+    "    };",
+    "    var pid: int = trie3_get1(WIDTH_S1, WIDTH_S2, WIDTH_S3, cc);",
+    "    return b91_2(WIDTH_PALETTE, pid * 2);",
+    "};",
+    "",
+  }
+  write_fol(out_dir .. "/width_data.fol", table.concat(out, "\n"))
+  print(("  width_data.fol: palette=%d, sb=%d, blk=%d (%.1f KiB)"):format(
+    #palette, sb_count, blk_count, total_bytes / 1024
+  ))
+end
+
 ensure_ucd_files()
 print(("Verified %d Unicode %s UCD files in %s"):format(#manifest.files, manifest.version, ucd_dir))
 
@@ -735,6 +924,8 @@ local generators = {
   { name = "props", fn = gen_props },
   { name = "script", fn = gen_script },
   { name = "case", fn = gen_case },
+  { name = "grapheme", fn = gen_grapheme },
+  { name = "width", fn = gen_width },
 }
 
 local ran = 0

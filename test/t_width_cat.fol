@@ -1,0 +1,139 @@
+// UAX #11 EastAsianWidth, UTS #51 emoji display width, ClipIterator, GraphemeCache, and TermCategory tests.
+
+fun eaw_is(got: libunic::width::EawClass, want: libunic::width::EawClass): bol = {
+    when(got) {
+        is(libunic::width::EawClass::Neutral) {
+            when(want) { is(libunic::width::EawClass::Neutral) { return true; } * { return false; } };
+        }
+        is(libunic::width::EawClass::Narrow) {
+            when(want) { is(libunic::width::EawClass::Narrow) { return true; } * { return false; } };
+        }
+        is(libunic::width::EawClass::Halfwidth) {
+            when(want) { is(libunic::width::EawClass::Halfwidth) { return true; } * { return false; } };
+        }
+        is(libunic::width::EawClass::Ambiguous) {
+            when(want) { is(libunic::width::EawClass::Ambiguous) { return true; } * { return false; } };
+        }
+        is(libunic::width::EawClass::Wide) {
+            when(want) { is(libunic::width::EawClass::Wide) { return true; } * { return false; } };
+        }
+        is(libunic::width::EawClass::Fullwidth) {
+            when(want) { is(libunic::width::EawClass::Fullwidth) { return true; } * { return false; } };
+        }
+    };
+};
+
+pro test_width(): int = {
+    var[mut] bad: int = 0;
+
+    // EAW classes including Plane 15/16 PUA = Ambiguous and Plane 2/3 CJK = Wide.
+    bad = bad + fail_if("EAW 'A' == Narrow", eaw_is(libunic::width::eaw_class(65), libunic::width::EawClass::Narrow));
+    bad = bad + fail_if("EAW U+FF71 halfwidth kata == Halfwidth", eaw_is(libunic::width::eaw_class(65393), libunic::width::EawClass::Halfwidth));
+    bad = bad + fail_if("EAW U+03B1 Greek alpha == Ambiguous", eaw_is(libunic::width::eaw_class(945), libunic::width::EawClass::Ambiguous));
+    bad = bad + fail_if("EAW U+4E2D Han == Wide", eaw_is(libunic::width::eaw_class(20013), libunic::width::EawClass::Wide));
+    bad = bad + fail_if("EAW U+2EBF0 CJK Ext I == Wide", eaw_is(libunic::width::eaw_class(191472), libunic::width::EawClass::Wide));
+    bad = bad + fail_if("EAW U+FF21 fullwidth A == Fullwidth", eaw_is(libunic::width::eaw_class(65313), libunic::width::EawClass::Fullwidth));
+    bad = bad + fail_if("EAW U+F0000 PUA15 == Ambiguous", eaw_is(libunic::width::eaw_class(983040), libunic::width::EawClass::Ambiguous));
+
+    // Bugfixes from PLAN §3.2: lone RI == 1, U+3099/U+309A == 0, C0/C1 0 vs -1.
+    bad = bad + fail_if("lone RI U+1F1FA not emoji_presentation and char_width == 1", not libunic::width::is_emoji_presentation(127482) and libunic::width::char_width(127482) == 1);
+    bad = bad + fail_if("U+3099 & U+309A voiced marks width == 0", libunic::width::char_width(12441) == 0 and libunic::width::char_width(12442) == 0);
+    bad = bad + fail_if("char_width C0/C1 == 0", libunic::width::char_width(0) == 0 and libunic::width::char_width(27) == 0 and libunic::width::char_width(133) == 0);
+    bad = bad + fail_if("wcwidth NUL == 0, ESC == -1, C1 == -1", libunic::width::wcwidth(0) == 0 and libunic::width::wcwidth(27) == -1 and libunic::width::wcwidth(133) == -1);
+    bad = bad + fail_if("ambiguous alpha narrow=1, cjk=2", libunic::width::char_width(945) == 1 and libunic::width::char_width_with(945, libunic::width::cjk_config()) == 2);
+
+    // Printable ASCII fast-path, CJK, combining marks, flags, skin tone, keycap, VS15/VS16, ZWJ, Kitty.
+    bad = bad + fail_if("ASCII width", libunic::width::str_width("Hello, world!") == 13);
+    bad = bad + fail_if("CJK width", libunic::width::str_width("日本語") == 6);
+    bad = bad + fail_if("combining acute width == 1", libunic::width::str_width("e" + libunic::utf8::encode_cp(769)) == 1);
+    bad = bad + fail_if("flag 🇺🇸 width == 2", libunic::width::str_width("🇺🇸") == 2);
+    bad = bad + fail_if("3 RIs width == 3 (2+1)", libunic::width::str_width(libunic::utf8::encode_cp(127482) + libunic::utf8::encode_cp(127480) + libunic::utf8::encode_cp(127482)) == 3);
+    bad = bad + fail_if("skin tone 👍🏽 width == 2", libunic::width::str_width("👍🏽") == 2);
+    bad = bad + fail_if("keycap #️⃣ width == 2", libunic::width::str_width("#" + libunic::utf8::encode_cp(65039) + libunic::utf8::encode_cp(8419)) == 2);
+    bad = bad + fail_if("VS15 downgrade ⌚︎ width == 1", libunic::width::str_width(libunic::utf8::encode_cp(8986) + libunic::utf8::encode_cp(65038)) == 1);
+    bad = bad + fail_if("VS16 promotion ©️ width == 2", libunic::width::str_width(libunic::utf8::encode_cp(169) + libunic::utf8::encode_cp(65039)) == 2);
+    bad = bad + fail_if("tag flag 🏴󠁧󠁢󠁳󠁣󠁴󠁿 width == 2", libunic::width::str_width("🏴󠁧󠁢󠁳󠁣󠁴󠁿") == 2);
+    bad = bad + fail_if("Kitty U+10EEEE + diacritics width == 1", libunic::width::str_width(libunic::utf8::encode_cp(1109742) + libunic::utf8::encode_cp(773)) == 1);
+
+    // Three width methods on ZWJ family 👨‍👩‍👧‍👦 (4 emoji scalars joined by 3 ZWJs).
+    var fam: str = "👨‍👩‍👧‍👦";
+    var no_zwj_cfg: libunic::width::WidthConfig = {
+        method = libunic::width::WidthMethod::NoZwj,
+        ambiguous = libunic::width::AmbiguousWidth::Narrow,
+        kitty_placeholder = true,
+        control_neg_one = false,
+    };
+    bad = bad + fail_if("ZWJ family Unicode width == 2", libunic::width::str_width(fam) == 2);
+    bad = bad + fail_if("ZWJ family NoZwj width == 8", libunic::width::str_width_with(fam, no_zwj_cfg) == 8);
+    bad = bad + fail_if("ZWJ family Wcwidth width == 8", libunic::width::str_width_with(fam, libunic::width::wcwidth_config()) == 8);
+
+    // cluster_width_cps adapter (grapheme_mode true vs false).
+    var flag_cps: vec[u32] = { 127482, 127480 };
+    bad = bad + fail_if("cluster_width_cps flag == 2", libunic::width::cluster_width_cps([bor]flag_cps, true) == 2);
+    var vs15_cps: vec[u32] = { 8986, 65038 };
+    bad = bad + fail_if("cluster_width_cps VS15 == 1", libunic::width::cluster_width_cps([bor]vs15_cps, true) == 1);
+
+    // truncate, clip_bytes, ClipIterator, and GraphemeCache.
+    var tr: libunic::width::TruncatedText = libunic::width::truncate("a日本語b", 5, libunic::width::default_config());
+    bad = bad + fail_if("truncate 'a日本語b' limit 5 -> 'a日本' (width 5)", tr.text == "a日本" and tr.width == 5);
+    var tr4: libunic::width::TruncatedText = libunic::width::truncate("a日本語b", 4, libunic::width::default_config());
+    bad = bad + fail_if("truncate 'a日本語b' limit 4 -> 'a日' (width 3)", tr4.text == "a日" and tr4.width == 3);
+
+    var[mut] cit: libunic::width::ClipIterator = libunic::width::clip_iter_new("ab\n日本", 3, libunic::width::default_config());
+    var[mut] chunks: int = 0;
+    var[mut] total_w: int = 0;
+    while (true) {
+        var c: opt[libunic::width::ClipChunk] = libunic::width::clip_iter_next([mut, bor]cit);
+        when(c) {
+            on(ch) {
+                chunks = chunks + 1;
+                total_w = total_w + ch.width;
+            }
+            * { break; }
+        };
+    };
+    bad = bad + fail_if("ClipIterator chunks == 4 and total_w == 6", chunks == 4 and total_w == 6);
+
+    var[mut] cache: libunic::width::GraphemeCache = libunic::width::grapheme_cache_new(16);
+    var s1: str = libunic::width::grapheme_cache_put([mut, bor]cache, "hello");
+    var s2: str = libunic::width::grapheme_cache_put([mut, bor]cache, "world!");
+    var s3: str = libunic::width::grapheme_cache_put([mut, bor]cache, "wraparound");
+    bad = bad + fail_if("GraphemeCache wraparound preserves strings", s1 == "hello" and s2 == "world!" and s3 == "wraparound");
+
+    return bad;
+};
+
+pro test_category(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + fail_if("cat 'A' == text", libunic::category::category_name(libunic::category::classify(65)) == "text");
+    bad = bad + fail_if("cat ESC == control", libunic::category::category_name(libunic::category::classify(27)) == "control");
+    bad = bad + fail_if("cat U+0301 == combining", libunic::category::category_name(libunic::category::classify(769)) == "combining");
+    bad = bad + fail_if("cat U+2500 == box", libunic::category::category_name(libunic::category::classify(9472)) == "box" and libunic::category::is_box_drawing(9472));
+    bad = bad + fail_if("cat U+2801 == braille", libunic::category::category_name(libunic::category::classify(10241)) == "braille" and libunic::category::is_braille(10241));
+    bad = bad + fail_if("cat U+E0B0 == powerline", libunic::category::category_name(libunic::category::classify(57520)) == "powerline" and libunic::category::is_powerline(57520));
+    bad = bad + fail_if("cat U+1FB00 == legacy_sprite", libunic::category::category_name(libunic::category::classify(129792)) == "legacy_sprite" and libunic::category::is_legacy_sprite(129792));
+    bad = bad + fail_if("cat U+E000 == nerd_pua", libunic::category::category_name(libunic::category::classify(57344)) == "nerd_pua" and libunic::category::is_nerd_pua(57344));
+    bad = bad + fail_if("cat U+1F680 == emoji", libunic::category::category_name(libunic::category::classify(128640)) == "emoji");
+    bad = bad + fail_if("cat U+4E2D == cjk", libunic::category::category_name(libunic::category::classify(20013)) == "cjk");
+    bad = bad + fail_if("cat U+2713 == dingbat", libunic::category::category_name(libunic::category::classify(10003)) == "dingbat");
+    bad = bad + fail_if("cat U+25A0 == geometric", libunic::category::category_name(libunic::category::classify(9632)) == "geometric");
+    bad = bad + fail_if("cat U+2190 == math_arrow", libunic::category::category_name(libunic::category::classify(8592)) == "math_arrow");
+
+    // libbuzz 8-bucket mapping.
+    bad = bad + fail_if("buzz sprite buckets", libunic::category::classify_buzz(9472) == libunic::category::BUZZ_SPRITE and libunic::category::classify_buzz(57520) == libunic::category::BUZZ_SPRITE and libunic::category::classify_buzz(10241) == libunic::category::BUZZ_SPRITE);
+    bad = bad + fail_if("buzz nerd_pua", libunic::category::classify_buzz(57344) == libunic::category::BUZZ_NERD_PUA);
+    bad = bad + fail_if("buzz emoji", libunic::category::classify_buzz(128640) == libunic::category::BUZZ_EMOJI);
+    bad = bad + fail_if("buzz cjk", libunic::category::classify_buzz(20013) == libunic::category::BUZZ_CJK);
+    bad = bad + fail_if("buzz text", libunic::category::classify_buzz(65) == libunic::category::BUZZ_TEXT);
+    return bad;
+};
+
+pro[exp] run_width_cat(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_width();
+    bad = bad + test_category();
+    if (bad == 0) {
+        std::io::echo_str("ok   t_width_cat (EAW + UTS #51 emoji + 3 width methods + ClipIterator + TermCategory)");
+    };
+    return bad;
+};

@@ -1,0 +1,390 @@
+// UAX #29 Unicode 16.0.0 Extended Grapheme Cluster segmentation with full GB9c and Kitty placeholders.
+
+use std: pkg = {"std"};
+use scalar: loc = {"../scalar"};
+use utf8: loc = {"../utf8"};
+use tables: loc = {"../tables"};
+
+con[exp] KITTY_PLACEHOLDER_CP: u32 = 1109742;
+
+typ[exp] GbClass: ent = {
+    con Other;
+    con Cr;
+    con Lf;
+    con Control;
+    con Extend;
+    con Zwj;
+    con RegionalIndicator;
+    con Prepend;
+    con SpacingMark;
+    con L;
+    con V;
+    con T;
+    con Lv;
+    con Lvt;
+    con ExtendedPictographic;
+    con KittyPlaceholder;
+};
+
+typ[exp] IncbClass: ent = {
+    con None;
+    con Consonant;
+    con Linker;
+    con Extend;
+};
+
+typ[exp] GraphemeSpan: rec = {
+    start: int,
+    end_ex: int,
+    cp_count: int,
+    first_cp: u32,
+};
+
+typ[exp] ClusterSpan: rec = {
+    start: int,
+    end_ex: int,
+};
+
+typ[exp] GraphemeIter: rec = {
+    bytes: vec[u8],
+    pos: int,
+    end_ex: int,
+    kitty_placeholders: bol,
+};
+
+fun gb_id(cp: u32, kitty: bol): int = {
+    if (cp >= 32 and cp < 127) { return 0; };
+    if (cp == 13) { return 1; };
+    if (cp == 10) { return 2; };
+    if (kitty and cp == KITTY_PLACEHOLDER_CP) { return 15; };
+    return .bit_and(tables::grapheme_packed(cp), 15);
+};
+
+fun incb_id(cp: u32): int = {
+    if (cp < 768) { return 0; };
+    return .bit_and(.ushr(tables::grapheme_packed(cp), 4), 3);
+};
+
+fun is_extpict_bit(cp: u32): bol = {
+    if (cp < 169) { return false; };
+    return .bit_and(.ushr(tables::grapheme_packed(cp), 6), 1) != 0;
+};
+
+fun[exp] gb_class(cp: u32): GbClass = {
+    when(gb_id(cp, true)) {
+        case(1) { return GbClass::Cr; }
+        case(2) { return GbClass::Lf; }
+        case(3) { return GbClass::Control; }
+        case(4) { return GbClass::Extend; }
+        case(5) { return GbClass::Zwj; }
+        case(6) { return GbClass::RegionalIndicator; }
+        case(7) { return GbClass::Prepend; }
+        case(8) { return GbClass::SpacingMark; }
+        case(9) { return GbClass::L; }
+        case(10) { return GbClass::V; }
+        case(11) { return GbClass::T; }
+        case(12) { return GbClass::Lv; }
+        case(13) { return GbClass::Lvt; }
+        case(14) { return GbClass::ExtendedPictographic; }
+        case(15) { return GbClass::KittyPlaceholder; }
+        * { return GbClass::Other; }
+    };
+};
+
+fun[exp] incb_class(cp: u32): IncbClass = {
+    when(incb_id(cp)) {
+        case(1) { return IncbClass::Consonant; }
+        case(2) { return IncbClass::Linker; }
+        case(3) { return IncbClass::Extend; }
+        * { return IncbClass::None; }
+    };
+};
+
+fun clamp_pos(v: int, lo: int, hi: int): int = {
+    if (v < lo) { return lo; };
+    if (v > hi) { return hi; };
+    return v;
+};
+
+fun decode_in_range(bytes[bor]: vec[u8], pos: int, end_ex: int): utf8::Utf8Step = {
+    if (pos >= end_ex) {
+        return { cp = scalar::REPLACEMENT_CHAR, len = 0, valid = false };
+    };
+    var b0: int = .widen(bytes[pos]);
+    if (b0 < 128) {
+        return { cp = scalar::to_u32(b0), len = 1, valid = true };
+    };
+    var sc: utf8::Utf8Scan = utf8::scan_range(bytes, pos, end_ex);
+    when(sc.kind) {
+        is(utf8::ScanKind::Whole) { return { cp = sc.cp, len = sc.len, valid = true }; }
+        is(utf8::ScanKind::Malformed) {
+            if (sc.len <= 0) { return { cp = scalar::REPLACEMENT_CHAR, len = 1, valid = false }; };
+            return { cp = scalar::REPLACEMENT_CHAR, len = sc.len, valid = false };
+        }
+        is(utf8::ScanKind::Partial) { return { cp = scalar::REPLACEMENT_CHAR, len = end_ex - pos, valid = false }; }
+    };
+};
+
+fun should_join(
+    prev: int,
+    cur: int,
+    cur_incb: int,
+    cur_extpict: bol,
+    incb_state: int,
+    extpict_state: int,
+    ri_odd: bol
+): bol = {
+    if (prev == 1 and cur == 2) { return true; };
+    if (prev == 1 or prev == 2 or prev == 3) { return false; };
+    if (cur == 1 or cur == 2 or cur == 3) { return false; };
+    if (prev == 15 and cur == 4) { return true; };
+    if (prev == 9 and (cur == 9 or cur == 10 or cur == 12 or cur == 13)) { return true; };
+    if ((prev == 12 or prev == 10) and (cur == 10 or cur == 11)) { return true; };
+    if ((prev == 13 or prev == 11) and cur == 11) { return true; };
+    if (cur == 4 or cur == 5 or cur == 8) { return true; };
+    if (prev == 7) { return true; };
+    if (incb_state == 2 and cur_incb == 1) { return true; };
+    if (extpict_state == 2 and cur_extpict) { return true; };
+    if (prev == 6 and cur == 6 and ri_odd) { return true; };
+    return false;
+};
+
+fun[exp] next_grapheme_range_with(bytes[bor]: vec[u8], start: int, end_ex: int, kitty: bol): GraphemeSpan = {
+    var n: int = .len(bytes);
+    var s: int = clamp_pos(start, 0, n);
+    var e: int = clamp_pos(end_ex, s, n);
+    if (s >= e) {
+        return { start = e, end_ex = e, cp_count = 0, first_cp = 0 };
+    };
+    var b0: int = .widen(bytes[s]);
+    if (b0 >= 32 and b0 < 127) {
+        if (s + 1 >= e) {
+            return { start = s, end_ex = s + 1, cp_count = 1, first_cp = scalar::to_u32(b0) };
+        };
+        var b1: int = .widen(bytes[s + 1]);
+        if (b1 < 128) {
+            return { start = s, end_ex = s + 1, cp_count = 1, first_cp = scalar::to_u32(b0) };
+        };
+    };
+    var s0: utf8::Utf8Step = decode_in_range(bytes, s, e);
+    var[mut] pos: int = s + s0.len;
+    var[mut] prev: int = gb_id(s0.cp, kitty);
+    var[mut] incb_state: int = 0;
+    if (incb_id(s0.cp) == 1) { incb_state = 1; };
+    var[mut] extpict_state: int = 0;
+    if (is_extpict_bit(s0.cp)) { extpict_state = 1; };
+    var[mut] ri_odd: bol = prev == 6;
+    if (prev == 0 and incb_state == 0 and extpict_state == 0 and (pos >= e or scalar::from_u8(bytes[pos]) < 128)) {
+        return { start = s, end_ex = pos, cp_count = 1, first_cp = s0.cp };
+    };
+    var[mut] cp_count: int = 1;
+    while (pos < e) {
+        var step: utf8::Utf8Step = decode_in_range(bytes, pos, e);
+        var cur: int = gb_id(step.cp, kitty);
+        var cur_incb: int = incb_id(step.cp);
+        var cur_ep: bol = is_extpict_bit(step.cp);
+        if (not should_join(prev, cur, cur_incb, cur_ep, incb_state, extpict_state, ri_odd)) {
+            break;
+        };
+        if (cur_ep) {
+            extpict_state = 1;
+        } else if (cur == 4 and extpict_state == 1) {
+            extpict_state = 1;
+        } else if (cur == 5 and extpict_state == 1) {
+            extpict_state = 2;
+        } else {
+            extpict_state = 0;
+        };
+        if (cur_incb == 1) {
+            incb_state = 1;
+        } else if (cur_incb == 2 and incb_state >= 1) {
+            incb_state = 2;
+        } else if (cur_incb == 3 and incb_state >= 1) {
+            incb_state = incb_state;
+        } else {
+            incb_state = 0;
+        };
+        if (cur == 6) {
+            ri_odd = not ri_odd;
+        } else {
+            ri_odd = false;
+        };
+        prev = cur;
+        pos = pos + step.len;
+        cp_count = cp_count + 1;
+    };
+    return { start = s, end_ex = pos, cp_count = cp_count, first_cp = s0.cp };
+};
+
+fun[exp] next_grapheme_range(bytes[bor]: vec[u8], start: int, end_ex: int): GraphemeSpan = {
+    return next_grapheme_range_with(bytes, start, end_ex, true);
+};
+
+// Return the final grapheme cluster ending at `end_ex` within `[start, end_ex)`, matching forward boundaries exactly.
+fun[exp] prev_grapheme_range(bytes[bor]: vec[u8], start: int, end_ex: int): GraphemeSpan = {
+    var n: int = .len(bytes);
+    var s: int = clamp_pos(start, 0, n);
+    var e: int = clamp_pos(end_ex, s, n);
+    if (s >= e) {
+        return { start = s, end_ex = s, cp_count = 0, first_cp = 0 };
+    };
+    var last_b: int = .widen(bytes[e - 1]);
+    if (last_b >= 32 and last_b < 127) {
+        if (e - 1 == s) {
+            return { start = s, end_ex = e, cp_count = 1, first_cp = scalar::to_u32(last_b) };
+        };
+        var prev_b: int = .widen(bytes[e - 2]);
+        if (prev_b >= 32 and prev_b < 127) {
+            return { start = e - 1, end_ex = e, cp_count = 1, first_cp = scalar::to_u32(last_b) };
+        };
+    };
+    var[mut] anchor: int = e;
+    var[mut] p: int = e;
+    while (p > s) {
+        var step: utf8::Utf8Step = utf8::decode_prev(bytes, p);
+        var prev_p: int = p - step.len;
+        if (prev_p < s) {
+            anchor = s;
+            break;
+        };
+        var g: int = gb_id(step.cp, true);
+        if (g == 2 or g == 3) {
+            if (p < e) {
+                anchor = p;
+                break;
+            };
+        } else if (g == 0 and incb_id(step.cp) == 0 and not is_extpict_bit(step.cp)) {
+            if (prev_p == s) {
+                anchor = s;
+                break;
+            };
+            var before: utf8::Utf8Step = utf8::decode_prev(bytes, prev_p);
+            if (gb_id(before.cp, true) != 7) {
+                anchor = prev_p;
+                break;
+            };
+        };
+        p = prev_p;
+        if (p == s) {
+            anchor = s;
+        };
+    };
+    var[mut] cur_p: int = anchor;
+    var[mut] last_span: GraphemeSpan = { start = anchor, end_ex = anchor, cp_count = 0, first_cp = 0 };
+    while (cur_p < e) {
+        last_span = next_grapheme_range(bytes, cur_p, e);
+        cur_p = last_span.end_ex;
+    };
+    return last_span;
+};
+
+fun[exp] is_grapheme_boundary(bytes[bor]: vec[u8], pos: int): bol = {
+    var n: int = .len(bytes);
+    if (pos < 0 or pos > n) { return false; };
+    if (pos == 0 or pos == n) { return true; };
+    if (not utf8::is_char_boundary(bytes, pos)) { return false; };
+    var prev_span: GraphemeSpan = prev_grapheme_range(bytes, 0, pos);
+    var full_span: GraphemeSpan = next_grapheme_range(bytes, prev_span.start, n);
+    return full_span.end_ex == pos;
+};
+
+fun[exp] iter_new(text: str): GraphemeIter = {
+    var raw: vec[u8] = .str_bytes(text);
+    var n: int = .len(raw);
+    return { bytes = [mov]raw, pos = 0, end_ex = n, kitty_placeholders = true };
+};
+
+pro[exp] iter_next(it[mut, bor]: GraphemeIter): opt[GraphemeSpan] = {
+    if (it.pos >= it.end_ex) { return nil; };
+    var g: GraphemeSpan = next_grapheme_range_with([bor]it.bytes, it.pos, it.end_ex, it.kitty_placeholders);
+    it.pos = g.end_ex;
+    return g;
+};
+
+fun[exp] segment(text: str): vec[GraphemeSpan] = {
+    var raw: vec[u8] = .str_bytes(text);
+    var n: int = .len(raw);
+    var[mut] out: vec[GraphemeSpan] = {};
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var g: GraphemeSpan = next_grapheme_range([bor]raw, pos, n);
+        out.push(g);
+        pos = g.end_ex;
+    };
+    return out;
+};
+
+fun[exp] grapheme_count(text: str): int = {
+    var raw: vec[u8] = .str_bytes(text);
+    var n: int = .len(raw);
+    var[mut] pos: int = 0;
+    var[mut] count: int = 0;
+    while (pos < n) {
+        var g: GraphemeSpan = next_grapheme_range([bor]raw, pos, n);
+        pos = g.end_ex;
+        count = count + 1;
+    };
+    return count;
+};
+
+// Segment one grapheme cluster starting at `start` over a `vec[u32]` scalar slice (`libbuzz` adapter).
+fun[exp] next_cluster_cps(cps[bor]: vec[u32], start: int): ClusterSpan = {
+    var n: int = .len(cps);
+    var s: int = clamp_pos(start, 0, n);
+    if (s >= n) { return { start = n, end_ex = n }; };
+    var c0: u32 = cps[s];
+    var[mut] prev: int = gb_id(c0, true);
+    var[mut] incb_state: int = 0;
+    if (incb_id(c0) == 1) { incb_state = 1; };
+    var[mut] extpict_state: int = 0;
+    if (is_extpict_bit(c0)) { extpict_state = 1; };
+    var[mut] ri_odd: bol = prev == 6;
+    var[mut] i: int = s + 1;
+    while (i < n) {
+        var c: u32 = cps[i];
+        var cur: int = gb_id(c, true);
+        var cur_incb: int = incb_id(c);
+        var cur_ep: bol = is_extpict_bit(c);
+        if (not should_join(prev, cur, cur_incb, cur_ep, incb_state, extpict_state, ri_odd)) {
+            break;
+        };
+        if (cur_ep) {
+            extpict_state = 1;
+        } else if (cur == 4 and extpict_state == 1) {
+            extpict_state = 1;
+        } else if (cur == 5 and extpict_state == 1) {
+            extpict_state = 2;
+        } else {
+            extpict_state = 0;
+        };
+        if (cur_incb == 1) {
+            incb_state = 1;
+        } else if (cur_incb == 2 and incb_state >= 1) {
+            incb_state = 2;
+        } else if (cur_incb == 3 and incb_state >= 1) {
+            incb_state = incb_state;
+        } else {
+            incb_state = 0;
+        };
+        if (cur == 6) {
+            ri_odd = not ri_odd;
+        } else {
+            ri_odd = false;
+        };
+        prev = cur;
+        i = i + 1;
+    };
+    return { start = s, end_ex = i };
+};
+
+fun[exp] segment_clusters_cps(cps[bor]: vec[u32]): vec[ClusterSpan] = {
+    var n: int = .len(cps);
+    var[mut] out: vec[ClusterSpan] = {};
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var sp: ClusterSpan = next_cluster_cps(cps, pos);
+        out.push(sp);
+        pos = sp.end_ex;
+    };
+    return out;
+};

@@ -17,6 +17,8 @@ pro[] main(): int = {
     bad = bad + run_utf();
     bad = bad + run_props_script();
     bad = bad + run_case();
+    bad = bad + run_grapheme();
+    bad = bad + run_width_cat();
     std::io::echo_str("failures: " + std::fmt::int_to_str(bad));
     return bad;
 };
