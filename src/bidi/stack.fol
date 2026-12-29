@@ -52,17 +52,18 @@ fun dir_for_level(level: u8): u8 = {
 };
 
 // UAX #9 P2/P3 first strong character direction scan skipping nested isolate pairs.
-fun scan_p2_p3(orig[bor]: vec[u8], start: int, end_ex: int): u8 = {
+fun scan_p2_p3(orig[bor]: vec[u8], start: int, end_ex: int, stop_on_unmatched_pdi: bol): u8 = {
     var[mut] iso: int = 0;
     var[mut] i: int = start;
     while (i < end_ex) {
         var c: u8 = orig[i];
+        if (c == BC_B) { break; };
         if (is_isolate_init(c)) {
             iso = iso + 1;
         } else if (c == BC_PDI) {
             if (iso > 0) {
                 iso = iso - 1;
-            } else {
+            } else if (stop_on_unmatched_pdi) {
                 break;
             };
         } else if (iso == 0) {
@@ -93,7 +94,7 @@ fun compute_explicit(orig[bor]: vec[u8], para_level: u8): ExplicitState = {
     st_lvl.reserve(126);
     st_ovr.reserve(126);
     st_iso.reserve(126);
-    st_lvl.push(para_level);
+    st_lvl.push(scalar::to_u8(clamp_depth(scalar::from_u8(para_level))));
     st_ovr.push(0);
     st_iso.push(0);
 
@@ -105,7 +106,7 @@ fun compute_explicit(orig[bor]: vec[u8], para_level: u8): ExplicitState = {
     while (i < n) {
         var c: u8 = orig[i];
         var top: int = .len(st_lvl) - 1;
-        var cur_lvl: int = .widen(st_lvl[top]);
+        var cur_lvl: int = clamp_depth(.widen(st_lvl[top]));
         var cur_ovr: u8 = st_ovr[top];
 
         if (c == BC_RLE or c == BC_LRE or c == BC_RLO or c == BC_LRO) {
@@ -121,7 +122,7 @@ fun compute_explicit(orig[bor]: vec[u8], para_level: u8): ExplicitState = {
                 if (c == BC_LRO) { next_ovr = 1; };
             };
             if (next_lvl <= 125 and overflow_iso == 0 and overflow_emb == 0) {
-                st_lvl.push(scalar::to_u8(next_lvl));
+                st_lvl.push(scalar::to_u8(clamp_depth(next_lvl)));
                 st_ovr.push(next_ovr);
                 st_iso.push(0);
             } else if (overflow_iso == 0) {
@@ -138,7 +139,7 @@ fun compute_explicit(orig[bor]: vec[u8], para_level: u8): ExplicitState = {
             };
             var[mut] rtl_iso: bol = c == BC_RLI;
             if (c == BC_FSI) {
-                rtl_iso = scan_p2_p3(orig, i + 1, n) == 1;
+                rtl_iso = scan_p2_p3(orig, i + 1, n, true) == 1;
             };
             var[mut] next_lvl: int = 0;
             if (rtl_iso) {
@@ -148,7 +149,7 @@ fun compute_explicit(orig[bor]: vec[u8], para_level: u8): ExplicitState = {
             };
             if (next_lvl <= 125 and overflow_iso == 0 and overflow_emb == 0) {
                 valid_iso = valid_iso + 1;
-                st_lvl.push(scalar::to_u8(next_lvl));
+                st_lvl.push(scalar::to_u8(clamp_depth(next_lvl)));
                 st_ovr.push(0);
                 st_iso.push(1);
             } else {

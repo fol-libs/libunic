@@ -111,14 +111,27 @@ pro test_official_bidi_suite(): int = {
 pro test_bidi_api_and_mirroring(): int = {
     var[mut] bad: int = 0;
 
-    // L4 mirroring.
+    // L4 mirroring & normative Bidi_Mirrored (P0-3).
     var m_lp: opt[u32] = libunic::bidi::bidi_mirror(40);
     var[mut] lp_ok: bol = false;
     when(m_lp) {
         on(v) { lp_ok = v == 41; }
         * {}
     };
+    var m_int: opt[u32] = libunic::bidi::bidi_mirror(8747);
+    var[mut] int_nil: bol = false;
+    when(m_int) {
+        on(_v) {}
+        * { int_nil = true; }
+    };
+    var m_rad: opt[u32] = libunic::bidi::bidi_mirror(8730);
+    var[mut] rad_nil: bol = false;
+    when(m_rad) {
+        on(_v) {}
+        * { rad_nil = true; }
+    };
     bad = bad + fail_if("bidi_mirror '(' -> ')'", lp_ok and libunic::bidi::is_bidi_mirrored(40));
+    bad = bad + fail_if("is_bidi_mirrored U+222B/U+221A true while bidi_mirror nil", libunic::bidi::is_bidi_mirrored(8747) and int_nil and libunic::bidi::is_bidi_mirrored(8730) and rad_nil);
     bad = bad + fail_if("is_bidi_mirrored 'A' == false", not libunic::bidi::is_bidi_mirrored(65));
 
     // Pure LTR fast-path.
@@ -129,7 +142,7 @@ pro test_bidi_api_and_mirroring(): int = {
     var rtl_vis: str = libunic::bidi::visual_reorder_str("שלום (אב)", libunic::bidi::BaseDir::Rtl);
     bad = bad + fail_if("RTL visual reorder mirrors parens", rtl_vis == "(בא) םולש");
 
-    // Paragraph direction detection with FSI/LRI/RLI skipping per P2.
+    // Paragraph direction detection with FSI/LRI/RLI skipping and unmatched PDI (P0-2).
     var lri_s: str = libunic::utf8::encode_cp(8294) + "abc" + libunic::utf8::encode_cp(8297) + "א";
     var lri_cps: vec[u32] = libunic::utf8::decode_str(lri_s);
     var p_dir: libunic::bidi::Dir = libunic::bidi::paragraph_dir([bor]lri_cps, libunic::bidi::BaseDir::Auto);
@@ -139,6 +152,38 @@ pro test_bidi_api_and_mirroring(): int = {
         * {}
     };
     bad = bad + fail_if("P2 skips LRI..PDI to detect RTL", is_rtl);
+
+    var pdi_rtl_s: str = libunic::utf8::encode_cp(8297) + "שלום";
+    var pdi_info: libunic::bidi::BidiInfo = libunic::bidi::resolve_str(pdi_rtl_s, libunic::bidi::BaseDir::Auto);
+    var[mut] pdi_is_rtl: bol = false;
+    when(pdi_info.base_dir) {
+        is(libunic::bidi::Dir::Rtl) { pdi_is_rtl = true; }
+        * {}
+    };
+    bad = bad + fail_if("P0-2 unmatched PDI before Hebrew resolves RTL", pdi_is_rtl and pdi_info.base_level == 1);
+
+    // P0-1 Multi-paragraph splitting (P1), stack reset, and CRLF preservation.
+    var mp_info: libunic::bidi::BidiInfo = libunic::bidi::resolve_str("abc\nשלום", libunic::bidi::BaseDir::Auto);
+    bad = bad + fail_if("P0-1 abc\\nשלום levels & base", mp_info.base_level == 0 and mp_info.has_rtl and mp_info.levels[0] == 0 and mp_info.levels[3] == 0 and mp_info.levels[4] == 1 and mp_info.levels[7] == 1);
+    bad = bad + fail_if("P0-1 visual_reorder abc\\nשלום", libunic::bidi::visual_reorder_str("abc\nשלום", libunic::bidi::BaseDir::Auto) == "abc\nםולש");
+    bad = bad + fail_if("P0-1 RTL multiline LF", libunic::bidi::visual_reorder_str("אב\nגד", libunic::bidi::BaseDir::Auto) == "בא\nדג");
+    bad = bad + fail_if("P0-1 RTL multiline CRLF", libunic::bidi::visual_reorder_str("אב\r\nגד", libunic::bidi::BaseDir::Auto) == "בא\r\nדג");
+
+    var rlo_nl: libunic::bidi::BidiInfo = libunic::bidi::resolve_str(libunic::utf8::encode_cp(8238) + "abc\ndef", libunic::bidi::BaseDir::Ltr);
+    bad = bad + fail_if("P0-1 unclosed RLO resets at newline", rlo_nl.levels[1] == 1 and rlo_nl.levels[4] == 0 and rlo_nl.levels[5] == 0 and rlo_nl.levels[7] == 0);
+    var rli_nl: libunic::bidi::BidiInfo = libunic::bidi::resolve_str(libunic::utf8::encode_cp(8295) + "abc\ndef", libunic::bidi::BaseDir::Ltr);
+    bad = bad + fail_if("P0-1 unclosed RLI resets at newline", rli_nl.levels[1] == 2 and rli_nl.levels[4] == 0 and rli_nl.levels[5] == 0 and rli_nl.levels[7] == 0);
+
+    // P2-4 L1 reorder_line trailing space reset on wrapped RTL lines (single & multi-paragraph).
+    var wrap_cps: vec[u32] = libunic::utf8::decode_str("abc def שלום");
+    var wrap_info: libunic::bidi::BidiInfo = libunic::bidi::resolve_cps([bor]wrap_cps, libunic::bidi::BaseDir::Rtl);
+    var wrap_runs: vec[libunic::bidi::BidiRun] = libunic::bidi::reorder_line([bor]wrap_cps, [bor]wrap_info, 0, 4);
+    bad = bad + fail_if("P2-4 reorder_line resets trailing space to RTL base level", wrap_info.levels[3] == 2 and .len(wrap_runs) == 2 and wrap_runs[0].start == 3 and wrap_runs[0].end_ex == 4 and wrap_runs[0].level == 1 and wrap_runs[1].start == 0 and wrap_runs[1].end_ex == 3 and wrap_runs[1].level == 2);
+
+    var mp_wrap_cps: vec[u32] = libunic::utf8::decode_str("hello\nשלום abc def שלום");
+    var mp_wrap_info: libunic::bidi::BidiInfo = libunic::bidi::resolve_cps([bor]mp_wrap_cps, libunic::bidi::BaseDir::Auto);
+    var mp_wrap_runs: vec[libunic::bidi::BidiRun] = libunic::bidi::reorder_line([bor]mp_wrap_cps, [bor]mp_wrap_info, 6, 15);
+    bad = bad + fail_if("P2-4 reorder_line uses para 2 base level (1) not para 1 (0)", mp_wrap_info.base_level == 0 and mp_wrap_info.levels[14] == 2 and .len(mp_wrap_runs) == 3 and mp_wrap_runs[0].start == 14 and mp_wrap_runs[0].end_ex == 15 and mp_wrap_runs[0].level == 1);
 
     return bad;
 };

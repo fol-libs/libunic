@@ -55,6 +55,8 @@ typ[exp] BidiInfo: rec = {
     has_rtl: bol,
     levels: vec[u8],
     runs: vec[BidiRun],
+    para_starts: vec[int],
+    para_levels: vec[u8],
 };
 
 fun bidi_class_u8(cp: u32): u8 = {
@@ -105,7 +107,7 @@ fun[exp] bidi_mirror(cp: u32): opt[u32] = {
 };
 
 fun[exp] is_bidi_mirrored(cp: u32): bol = {
-    return tables::bidi_mirror_lookup(cp) >= 0;
+    return tables::bidi_is_mirrored_flag(cp);
 };
 
 fun[exp] paragraph_dir(cps[bor]: vec[u32], base: BaseDir): Dir = {
@@ -121,7 +123,7 @@ fun[exp] paragraph_dir(cps[bor]: vec[u32], base: BaseDir): Dir = {
                 orig.push(bidi_class_u8(cps[i]));
                 i = i + 1;
             };
-            if (scan_p2_p3([bor]orig, 0, n) == 1) { return Dir::Rtl; };
+            if (scan_p2_p3([bor]orig, 0, n, false) == 1) { return Dir::Rtl; };
             return Dir::Ltr;
         }
     };
@@ -420,6 +422,83 @@ fun run_bidi_pipeline(
     return levels;
 };
 
+fun para_level_at(info[bor]: BidiInfo, idx: int): u8 = {
+    var pn: int = .len(info.para_starts);
+    if (pn == 0 or pn != .len(info.para_levels)) {
+        return info.base_level;
+    };
+    var[mut] best: u8 = info.para_levels[0];
+    var[mut] i: int = 0;
+    while (i < pn) {
+        if (info.para_starts[i] <= idx) {
+            best = info.para_levels[i];
+        } else {
+            break;
+        };
+        i = i + 1;
+    };
+    return best;
+};
+
+// UAX #9 L1 + L2 reordering for a wrapped line slice `[start, end_ex)`.
+fun[exp] reorder_line(cps[bor]: vec[u32], info[bor]: BidiInfo, start: int, end_ex: int): vec[BidiRun] = {
+    var[mut] n: int = .len(cps);
+    if (.len(info.levels) < n) { n = .len(info.levels); };
+    var[mut] s: int = start;
+    var[mut] e: int = end_ex;
+    if (s < 0) { s = 0; };
+    if (s > n) { s = n; };
+    if (e < s) { e = s; };
+    if (e > n) { e = n; };
+    var[mut] out: vec[BidiRun] = {};
+    if (s >= e) { return out; };
+
+    var len: int = e - s;
+    var[mut] line_lvls: vec[u8] = {};
+    var[mut] line_cls: vec[u8] = {};
+    line_lvls.reserve(len);
+    line_cls.reserve(len);
+    var[mut] i: int = 0;
+    while (i < len) {
+        line_lvls.push(info.levels[s + i]);
+        line_cls.push(bidi_class_u8(cps[s + i]));
+        i = i + 1;
+    };
+
+    // L1: Reset segment/paragraph separators and preceding resettable runs to their paragraph base level.
+    i = 0;
+    while (i < len) {
+        var c: u8 = line_cls[i];
+        if (c == BC_B or c == BC_S) {
+            var p_lv: u8 = para_level_at(info, s + i);
+            line_lvls[i] = p_lv;
+            var[mut] j: int = i - 1;
+            while (j >= 0 and is_l1_resettable(line_cls[j])) {
+                line_lvls[j] = p_lv;
+                j = j - 1;
+            };
+        };
+        i = i + 1;
+    };
+    var end_p_lv: u8 = para_level_at(info, e - 1);
+    var[mut] k: int = len - 1;
+    while (k >= 0 and is_l1_resettable(line_cls[k])) {
+        line_lvls[k] = end_p_lv;
+        k = k - 1;
+    };
+
+    var local_runs: vec[BidiRun] = reorder_line_levels([bor]line_lvls, 0, len);
+    var nr: int = .len(local_runs);
+    out.reserve(nr);
+    i = 0;
+    while (i < nr) {
+        var r: BidiRun = local_runs[i];
+        out.push({ start = r.start + s, end_ex = r.end_ex + s, level = r.level, dir = r.dir });
+        i = i + 1;
+    };
+    return out;
+};
+
 fun[exp] resolve_cps(cps[bor]: vec[u32], base: BaseDir): BidiInfo = {
     var n: int = .len(cps);
     if (n == 0) {
@@ -429,7 +508,15 @@ fun[exp] resolve_cps(cps[bor]: vec[u32], base: BaseDir): BidiInfo = {
             is(BaseDir::Rtl) { bd = Dir::Rtl; bl = 1; }
             * {}
         };
-        return { base_dir = bd, base_level = bl, has_rtl = false, levels = {}, runs = {} };
+        return {
+            base_dir = bd,
+            base_level = bl,
+            has_rtl = false,
+            levels = {},
+            runs = {},
+            para_starts = {},
+            para_levels = {},
+        };
     };
     var[mut] orig: vec[u8] = {};
     orig.reserve(n);
@@ -447,32 +534,109 @@ fun[exp] resolve_cps(cps[bor]: vec[u32], base: BaseDir): BidiInfo = {
         while (i < n) { zeros.push(0); i = i + 1; };
         var[mut] fast_runs: vec[BidiRun] = {};
         fast_runs.push({ start = 0, end_ex = n, level = 0, dir = Dir::Ltr });
-        return { base_dir = Dir::Ltr, base_level = 0, has_rtl = false, levels = [mov]zeros, runs = [mov]fast_runs };
+        var[mut] p_starts: vec[int] = { 0 };
+        var[mut] p_lvls: vec[u8] = { 0 };
+        return {
+            base_dir = Dir::Ltr,
+            base_level = 0,
+            has_rtl = false,
+            levels = [mov]zeros,
+            runs = [mov]fast_runs,
+            para_starts = [mov]p_starts,
+            para_levels = [mov]p_lvls,
+        };
     };
 
-    var[mut] para_lv: u8 = 0;
-    when(base) {
-        is(BaseDir::Ltr) { para_lv = 0; }
-        is(BaseDir::Rtl) { para_lv = 1; }
-        is(BaseDir::Auto) { para_lv = scan_p2_p3([bor]orig, 0, n); }
-    };
-    var[mut] bdir: Dir = Dir::Ltr;
-    if (para_lv == 1) { bdir = Dir::Rtl; };
+    // Rule P1: Split text into paragraphs terminated by BC_B (keeping CR+LF atomic).
+    var[mut] levels: vec[u8] = {};
+    levels.reserve(n);
+    var[mut] all_runs: vec[BidiRun] = {};
+    var[mut] para_starts: vec[int] = {};
+    var[mut] para_levels: vec[u8] = {};
+    var[mut] first_para_lv: u8 = 0;
+    var[mut] has_rtl: bol = false;
 
-    var levels: vec[u8] = run_bidi_pipeline(cps, [bor]orig, para_lv);
-    var[mut] has_rtl: bol = para_lv == 1;
+    var[mut] p_start: int = 0;
+    while (p_start < n) {
+        var[mut] k: int = p_start;
+        while (k < n and orig[k] != BC_B) {
+            k = k + 1;
+        };
+        var p_body_end: int = k;
+        var[mut] p_end: int = n;
+        if (k < n) {
+            if (cps[k] == 13 and k + 1 < n and cps[k + 1] == 10) {
+                p_end = k + 2;
+            } else {
+                p_end = k + 1;
+            };
+        };
+
+        var[mut] p_lv: u8 = 0;
+        when(base) {
+            is(BaseDir::Ltr) { p_lv = 0; }
+            is(BaseDir::Rtl) { p_lv = 1; }
+            is(BaseDir::Auto) { p_lv = scan_p2_p3([bor]orig, p_start, p_end, false); }
+        };
+        if (p_start == 0) { first_para_lv = p_lv; };
+        if (p_lv == 1) { has_rtl = true; };
+        para_starts.push(p_start);
+        para_levels.push(p_lv);
+
+        if (p_start == 0 and p_end == n) {
+            levels = run_bidi_pipeline(cps, [bor]orig, p_lv);
+        } else {
+            var plen: int = p_end - p_start;
+            var[mut] p_cps: vec[u32] = {};
+            var[mut] p_orig: vec[u8] = {};
+            p_cps.reserve(plen);
+            p_orig.reserve(plen);
+            var[mut] j: int = p_start;
+            while (j < p_end) {
+                p_cps.push(cps[j]);
+                p_orig.push(orig[j]);
+                j = j + 1;
+            };
+            var sub_lvls: vec[u8] = run_bidi_pipeline([bor]p_cps, [bor]p_orig, p_lv);
+            j = 0;
+            while (j < plen) {
+                levels.push(sub_lvls[j]);
+                j = j + 1;
+            };
+        };
+
+        // Reorder paragraph body runs with L2, keeping trailing paragraph separator in logical order.
+        if (p_body_end > p_start) {
+            var p_runs: vec[BidiRun] = reorder_line_levels([bor]levels, p_start, p_body_end);
+            var prn: int = .len(p_runs);
+            var[mut] ri: int = 0;
+            while (ri < prn) {
+                all_runs.push(p_runs[ri]);
+                ri = ri + 1;
+            };
+        };
+        if (p_body_end < p_end) {
+            all_runs.push({ start = p_body_end, end_ex = p_end, level = p_lv, dir = Dir::Ltr });
+        };
+
+        p_start = p_end;
+    };
+
     i = 0;
     while (i < n and not has_rtl) {
         if ((scalar::from_u8(levels[i]) % 2) == 1) { has_rtl = true; };
         i = i + 1;
     };
-    var runs: vec[BidiRun] = reorder_line_levels([bor]levels, 0, n);
+    var[mut] bdir: Dir = Dir::Ltr;
+    if (first_para_lv == 1) { bdir = Dir::Rtl; };
     return {
         base_dir = bdir,
-        base_level = para_lv,
+        base_level = first_para_lv,
         has_rtl = has_rtl,
         levels = [mov]levels,
-        runs = [mov]runs,
+        runs = [mov]all_runs,
+        para_starts = [mov]para_starts,
+        para_levels = [mov]para_levels,
     };
 };
 

@@ -62,8 +62,11 @@ fun[exp] encode_surrogate_pair(cp: u32): SurrogatePair / scalar::UtfError = {
 };
 
 fun[exp] decode_surrogate_pair(high: u16, low: u16): u32 / scalar::UtfError = {
-    if (not is_high_surrogate(high)) {
+    if (is_low_surrogate(high)) {
         report scalar::utf_error(scalar::UtfErrorKind::UnpairedLowSurrogate, 0, 1);
+    };
+    if (not is_high_surrogate(high)) {
+        report scalar::utf_error(scalar::UtfErrorKind::OutOfRange, 0, 1);
     };
     if (not is_low_surrogate(low)) {
         report scalar::utf_error(scalar::UtfErrorKind::UnpairedHighSurrogate, 0, 1);
@@ -161,7 +164,9 @@ fun[exp] decode_bytes(bytes[bor]: vec[u8], endian: scalar::Endian): str / scalar
         units.push(read_u16_pair(bytes[i], bytes[i + 1], endian));
         i = i + 2;
     };
-    var cps: vec[u32] = decode_strict([bor]units) || report;
+    var cps: vec[u32] = decode_strict([bor]units) || on(e) {
+        report scalar::utf_error(e.kind, e.offset * 2, e.len * 2);
+    };
     return utf8::encode_cps([bor]cps);
 };
 

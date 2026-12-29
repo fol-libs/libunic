@@ -75,8 +75,20 @@ typ[exp] TextSpan: rec = {
 };
 
 typ[exp] LineBreakIter: rec = {
-    opps: vec[BreakOpportunity],
-    pos: int,
+    bytes: vec[u8],
+    byte_pos: int,
+    decoded_cps: int,
+    has_decoded: bol,
+    last_decoded_raw: u8,
+    done: bol,
+    r_head: int,
+    r_cls: vec[u8],
+    r_end: vec[int],
+    r_cp_idx: vec[int],
+    r_absorbed: vec[bol],
+    r_base_idx: vec[int],
+    b_cls: vec[u8],
+    b_cp: vec[u32],
 };
 
 fun[exp] lb_class(cp: u32): u8 = {
@@ -548,12 +560,177 @@ fun[exp] line_breaks(text: str): vec[BreakOpportunity] = {
 };
 
 fun[exp] line_iter_new(text: str): LineBreakIter = {
-    return { opps = line_breaks(text), pos = 0 };
+    var raw: vec[u8] = .str_bytes(text);
+    return {
+        bytes = [mov]raw,
+        byte_pos = 0,
+        decoded_cps = 0,
+        has_decoded = false,
+        last_decoded_raw = LB_XX,
+        done = false,
+        r_head = 0,
+        r_cls = {},
+        r_end = {},
+        r_cp_idx = {},
+        r_absorbed = {},
+        r_base_idx = {},
+        b_cls = {},
+        b_cp = {},
+    };
+};
+
+// Decode one UTF-8 scalar on demand into the incremental UAX #14 lookahead buffers.
+pro line_iter_decode_one(it[mut, bor]: LineBreakIter): bol = {
+    var bpos: int = it.byte_pos;
+    if (bpos >= .len(it.bytes)) { return false; };
+    var step: utf8::Utf8Step = utf8::decode_at([bor]it.bytes, bpos);
+    var[mut] sl: int = step.len;
+    if (sl <= 0) { sl = 1; };
+    var next_pos: int = bpos + sl;
+    it.byte_pos = next_pos;
+
+    var c: u8 = resolve_lb1(step.cp);
+    var absorbed: bol = (c == LB_CM or c == LB_ZWJ) and it.has_decoded and not is_lb9_blocker(it.last_decoded_raw);
+    it.has_decoded = true;
+    it.last_decoded_raw = c;
+    var cp_num: int = it.decoded_cps + 1;
+    it.decoded_cps = cp_num;
+
+    var[mut] base_idx: int = 0;
+    if (not absorbed) {
+        base_idx = .len(it.b_cls);
+        if (c == LB_CM or c == LB_ZWJ) {
+            it.b_cls.push(LB_AL);
+        } else {
+            it.b_cls.push(c);
+        };
+        it.b_cp.push(step.cp);
+    } else {
+        base_idx = .len(it.b_cls) - 1;
+    };
+
+    it.r_cls.push(c);
+    it.r_end.push(next_pos);
+    it.r_cp_idx.push(cp_num);
+    it.r_absorbed.push(absorbed);
+    it.r_base_idx.push(base_idx);
+    return true;
+};
+
+// Compact consumed lookbehind history at a mandatory line break renewal boundary.
+pro line_iter_compact_at(it[mut, bor]: LineBreakIter, r_keep: int, b_keep: int): non = {
+    var rn: int = .len(it.r_cls);
+    var[mut] nr_cls: vec[u8] = {};
+    var[mut] nr_end: vec[int] = {};
+    var[mut] nr_cp_idx: vec[int] = {};
+    var[mut] nr_abs: vec[bol] = {};
+    var[mut] nr_bidx: vec[int] = {};
+    var[mut] i: int = r_keep;
+    while (i < rn) {
+        nr_cls.push(it.r_cls[i]);
+        nr_end.push(it.r_end[i]);
+        nr_cp_idx.push(it.r_cp_idx[i]);
+        nr_abs.push(it.r_absorbed[i]);
+        nr_bidx.push(it.r_base_idx[i] - b_keep);
+        i = i + 1;
+    };
+    var bn: int = .len(it.b_cls);
+    var[mut] nb_cls: vec[u8] = {};
+    var[mut] nb_cp: vec[u32] = {};
+    i = b_keep;
+    while (i < bn) {
+        nb_cls.push(it.b_cls[i]);
+        nb_cp.push(it.b_cp[i]);
+        i = i + 1;
+    };
+    it.r_cls = [mov]nr_cls;
+    it.r_end = [mov]nr_end;
+    it.r_cp_idx = [mov]nr_cp_idx;
+    it.r_absorbed = [mov]nr_abs;
+    it.r_base_idx = [mov]nr_bidx;
+    it.b_cls = [mov]nb_cls;
+    it.b_cp = [mov]nb_cp;
+    it.r_head = 1;
+    return;
+};
+
+fun eval_lb8_31_buf(b_cls[bor]: vec[u8], b_cp[bor]: vec[u32], bi: int): BreakKind = {
+    var[mut] zw_k: int = bi - 1;
+    while (zw_k >= 0 and b_cls[zw_k] == LB_SP) { zw_k = zw_k - 1; };
+    if (zw_k >= 0 and b_cls[zw_k] == LB_ZW) {
+        return BreakKind::Allowed;
+    };
+    return eval_lb11_31(b_cls, b_cp, bi);
 };
 
 pro[exp] line_iter_next(it[mut, bor]: LineBreakIter): opt[BreakOpportunity] = {
-    if (it.pos >= .len(it.opps)) { return nil; };
-    var opp: BreakOpportunity = it.opps[it.pos];
-    it.pos = it.pos + 1;
-    return opp;
+    if (it.done) { return nil; };
+    if (.len(it.r_cls) == 0) {
+        if (not line_iter_decode_one(it)) {
+            it.done = true;
+            return nil;
+        };
+        it.r_head = 1;
+    };
+
+    while (true) {
+        var i: int = it.r_head;
+        if (i >= .len(it.r_cls)) {
+            if (not line_iter_decode_one(it)) {
+                var last_idx: int = i - 1;
+                var opp_eof: BreakOpportunity = {
+                    byte_offset = it.r_end[last_idx],
+                    cp_index = it.r_cp_idx[last_idx],
+                    kind = BreakKind::Mandatory,
+                };
+                it.done = true;
+                return opp_eof;
+            };
+        };
+
+        var p_raw: u8 = it.r_cls[i - 1];
+        var c_raw: u8 = it.r_cls[i];
+        var bi: int = it.r_base_idx[i];
+        while (.len(it.b_cls) <= bi + 2) {
+            if (not line_iter_decode_one(it)) { break; };
+        };
+
+        var[mut] bk: BreakKind = BreakKind::Allowed;
+        var[mut] hard_break: bol = false;
+        if (p_raw == LB_BK) {
+            bk = BreakKind::Mandatory;
+            hard_break = true;
+        } else if (p_raw == LB_CR and c_raw == LB_LF) {
+            bk = BreakKind::Prohibited;
+        } else if (p_raw == LB_CR or p_raw == LB_LF or p_raw == LB_NL) {
+            bk = BreakKind::Mandatory;
+            hard_break = true;
+        } else if (c_raw == LB_BK or c_raw == LB_CR or c_raw == LB_LF or c_raw == LB_NL) {
+            bk = BreakKind::Prohibited;
+        } else if (c_raw == LB_SP or c_raw == LB_ZW) {
+            bk = BreakKind::Prohibited;
+        } else if (p_raw == LB_ZWJ) {
+            bk = BreakKind::Prohibited;
+        } else if (it.r_absorbed[i]) {
+            bk = BreakKind::Prohibited;
+        } else {
+            bk = eval_lb8_31_buf([bor]it.b_cls, [bor]it.b_cp, bi);
+        };
+
+        var opp_end: int = it.r_end[i - 1];
+        var opp_cp: int = it.r_cp_idx[i - 1];
+        if (hard_break) {
+            line_iter_compact_at(it, i, bi);
+        } else {
+            it.r_head = i + 1;
+        };
+
+        when(bk) {
+            is(BreakKind::Prohibited) {}
+            * {
+                return { byte_offset = opp_end, cp_index = opp_cp, kind = bk };
+            }
+        };
+    };
+    return nil;
 };

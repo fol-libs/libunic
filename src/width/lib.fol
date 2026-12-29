@@ -183,8 +183,7 @@ fun decode_step_clamped(bytes[bor]: vec[u8], pos: int, end_ex: int): utf8::Utf8S
 
 fun grapheme_width_unicode_range(bytes[bor]: vec[u8], start: int, end_ex: int, cfg: WidthConfig): int = {
     var[mut] width: int = 0;
-    var[mut] has_text_vs: bol = false;
-    var[mut] has_emoji_vs: bol = false;
+    var[mut] last_vs: int = 0;
     var[mut] has_emoji_pres: bol = false;
     var[mut] has_ext_pict: bol = false;
     var[mut] has_keycap: bol = false;
@@ -194,8 +193,8 @@ fun grapheme_width_unicode_range(bytes[bor]: vec[u8], start: int, end_ex: int, c
         var step: utf8::Utf8Step = decode_step_clamped(bytes, pos, end_ex);
         var cp: u32 = step.cp;
         if (cfg.kitty_placeholder and cp == grapheme::KITTY_PLACEHOLDER_CP) { return 1; };
-        if (cp == 65038) { has_text_vs = true; };
-        if (cp == 65039) { has_emoji_vs = true; };
+        if (cp == 65038) { last_vs = 1; };
+        if (cp == 65039) { last_vs = 2; };
         if (cp == 8419) { has_keycap = true; };
         if (is_emoji_presentation(cp)) { has_emoji_pres = true; };
         if (is_extended_pictographic(cp)) { has_ext_pict = true; };
@@ -204,13 +203,13 @@ fun grapheme_width_unicode_range(bytes[bor]: vec[u8], start: int, end_ex: int, c
         if (w > width) { width = w; };
         if (step.len <= 0) { pos = pos + 1; } else { pos = pos + step.len; };
     };
-    if (has_text_vs) {
+    if (last_vs == 1) {
         if (has_emoji_pres) { return 1; };
         if (width <= 0) { return 0; };
         if (width > 1) { return width; };
         return 1;
     };
-    if ((has_emoji_vs and (has_ext_pict or has_keycap)) or has_emoji_pres or ri_count == 2) {
+    if ((last_vs == 2 and (has_ext_pict or has_keycap)) or has_emoji_pres or ri_count == 2) {
         if (width > 2) { return width; };
         return 2;
     };
@@ -297,33 +296,20 @@ fun[exp] grapheme_width(bytes[bor]: vec[u8], g[bor]: grapheme::GraphemeSpan): in
     return grapheme_width_with(bytes, g, default_config());
 };
 
-// Display width of a single pre-segmented scalar cluster (`libbuzz` adapter).
-fun[exp] cluster_width_cps(cps[bor]: vec[u32], grapheme_mode: bol): int = {
-    var n: int = .len(cps);
-    if (n <= 0) { return 0; };
-    var cfg: WidthConfig = default_config();
-    if (not grapheme_mode) {
-        var[mut] sum: int = 0;
-        var[mut] i: int = 0;
-        while (i < n) {
-            sum = sum + char_width(cps[i]);
-            i = i + 1;
-        };
-        return sum;
-    };
+fun cluster_width_cps_unicode_slice(cps[bor]: vec[u32], start: int, end_ex: int, cfg: WidthConfig): int = {
+    if (start >= end_ex) { return 0; };
     var[mut] width: int = 0;
-    var[mut] has_text_vs: bol = false;
-    var[mut] has_emoji_vs: bol = false;
+    var[mut] last_vs: int = 0;
     var[mut] has_emoji_pres: bol = false;
     var[mut] has_ext_pict: bol = false;
     var[mut] has_keycap: bol = false;
     var[mut] ri_count: int = 0;
-    var[mut] i: int = 0;
-    while (i < n) {
+    var[mut] i: int = start;
+    while (i < end_ex) {
         var cp: u32 = cps[i];
-        if (cp == grapheme::KITTY_PLACEHOLDER_CP) { return 1; };
-        if (cp == 65038) { has_text_vs = true; };
-        if (cp == 65039) { has_emoji_vs = true; };
+        if (cfg.kitty_placeholder and cp == grapheme::KITTY_PLACEHOLDER_CP) { return 1; };
+        if (cp == 65038) { last_vs = 1; };
+        if (cp == 65039) { last_vs = 2; };
         if (cp == 8419) { has_keycap = true; };
         if (is_emoji_presentation(cp)) { has_emoji_pres = true; };
         if (is_extended_pictographic(cp)) { has_ext_pict = true; };
@@ -332,16 +318,69 @@ fun[exp] cluster_width_cps(cps[bor]: vec[u32], grapheme_mode: bol): int = {
         if (w > width) { width = w; };
         i = i + 1;
     };
-    if (has_text_vs) {
+    if (last_vs == 1) {
         if (has_emoji_pres) { return 1; };
         if (width <= 0) { return 0; };
-        return width;
+        if (width > 1) { return width; };
+        return 1;
     };
-    if ((has_emoji_vs and (has_ext_pict or has_keycap)) or has_emoji_pres or ri_count == 2) {
+    if ((last_vs == 2 and (has_ext_pict or has_keycap)) or has_emoji_pres or ri_count == 2) {
         if (width > 2) { return width; };
         return 2;
     };
     return width;
+};
+
+// Display width of a single pre-segmented scalar cluster using explicit WidthConfig.
+fun[exp] cluster_width_cps_with(cps[bor]: vec[u32], grapheme_mode: bol, cfg: WidthConfig): int = {
+    var n: int = .len(cps);
+    if (n <= 0) { return 0; };
+    var[mut] is_wcwidth: bol = false;
+    var[mut] is_no_zwj: bol = false;
+    when(cfg.method) {
+        is(WidthMethod::Wcwidth) { is_wcwidth = true; }
+        is(WidthMethod::NoZwj) { is_no_zwj = true; }
+        is(WidthMethod::Unicode) {}
+    };
+    if (not grapheme_mode or is_wcwidth) {
+        var[mut] sum: int = 0;
+        var[mut] i: int = 0;
+        while (i < n) {
+            var cp: u32 = cps[i];
+            if (is_wcwidth and is_skin_tone(cp)) {
+                sum = sum + 2;
+            } else {
+                var w: int = char_width_with(cp, cfg);
+                if (w > 0) { sum = sum + w; };
+            };
+            i = i + 1;
+        };
+        return sum;
+    };
+    if (is_no_zwj) {
+        var[mut] total: int = 0;
+        var[mut] seg_s: int = 0;
+        var[mut] i: int = 0;
+        while (i < n) {
+            if (cps[i] == 8205) {
+                if (i > seg_s) {
+                    total = total + cluster_width_cps_unicode_slice(cps, seg_s, i, cfg);
+                };
+                seg_s = i + 1;
+            };
+            i = i + 1;
+        };
+        if (n > seg_s) {
+            total = total + cluster_width_cps_unicode_slice(cps, seg_s, n, cfg);
+        };
+        return total;
+    };
+    return cluster_width_cps_unicode_slice(cps, 0, n, cfg);
+};
+
+// Display width of a single pre-segmented scalar cluster (`libbuzz` adapter).
+fun[exp] cluster_width_cps(cps[bor]: vec[u32], grapheme_mode: bol): int = {
+    return cluster_width_cps_with(cps, grapheme_mode, default_config());
 };
 
 fun[exp] str_width_range(bytes[bor]: vec[u8], start: int, end_ex: int, cfg: WidthConfig): int = {

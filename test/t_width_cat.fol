@@ -67,11 +67,20 @@ pro test_width(): int = {
     bad = bad + fail_if("ZWJ family NoZwj width == 8", libunic::width::str_width_with(fam, no_zwj_cfg) == 8);
     bad = bad + fail_if("ZWJ family Wcwidth width == 8", libunic::width::str_width_with(fam, libunic::width::wcwidth_config()) == 8);
 
-    // cluster_width_cps adapter (grapheme_mode true vs false).
+    // cluster_width_cps & cluster_width_cps_with + last variation selector wins (P2-6).
     var flag_cps: vec[u32] = { 127482, 127480 };
     bad = bad + fail_if("cluster_width_cps flag == 2", libunic::width::cluster_width_cps([bor]flag_cps, true) == 2);
     var vs15_cps: vec[u32] = { 8986, 65038 };
     bad = bad + fail_if("cluster_width_cps VS15 == 1", libunic::width::cluster_width_cps([bor]vs15_cps, true) == 1);
+    var vs_15_16_cps: vec[u32] = { 8986, 65038, 65039 };
+    var vs_16_15_cps: vec[u32] = { 8986, 65039, 65038 };
+    var vs_15_16_s: str = libunic::utf8::encode_cps([bor]vs_15_16_cps);
+    var vs_16_15_s: str = libunic::utf8::encode_cps([bor]vs_16_15_cps);
+    bad = bad + fail_if("last VS wins: watch+VS15+VS16 == 2", libunic::width::str_width(vs_15_16_s) == 2 and libunic::width::cluster_width_cps([bor]vs_15_16_cps, true) == 2);
+    bad = bad + fail_if("last VS wins: watch+VS16+VS15 == 1", libunic::width::str_width(vs_16_15_s) == 1 and libunic::width::cluster_width_cps([bor]vs_16_15_cps, true) == 1);
+    var alpha_cps: vec[u32] = { 945 };
+    var astro_cps: vec[u32] = { 128105, 8205, 128640 };
+    bad = bad + fail_if("cluster_width_cps_with cjk & NoZwj", libunic::width::cluster_width_cps_with([bor]alpha_cps, true, libunic::width::cjk_config()) == 2 and libunic::width::cluster_width_cps_with([bor]astro_cps, true, no_zwj_cfg) == 4);
 
     // truncate, clip_bytes, ClipIterator, and GraphemeCache.
     var tr: libunic::width::TruncatedText = libunic::width::truncate("a日本語b", 5, libunic::width::default_config());
@@ -112,6 +121,7 @@ pro test_category(): int = {
     bad = bad + fail_if("cat U+2801 == braille", libunic::category::category_name(libunic::category::classify(10241)) == "braille" and libunic::category::is_braille(10241));
     bad = bad + fail_if("cat U+E0B0 == powerline", libunic::category::category_name(libunic::category::classify(57520)) == "powerline" and libunic::category::is_powerline(57520));
     bad = bad + fail_if("cat U+1FB00 == legacy_sprite", libunic::category::category_name(libunic::category::classify(129792)) == "legacy_sprite" and libunic::category::is_legacy_sprite(129792));
+    bad = bad + fail_if("legacy_sprite U+1CEB0..U+1CEBF", libunic::category::is_legacy_sprite(118448) and libunic::category::is_legacy_sprite(118463) and not libunic::category::is_legacy_sprite(118464));
     bad = bad + fail_if("cat U+E000 == nerd_pua", libunic::category::category_name(libunic::category::classify(57344)) == "nerd_pua" and libunic::category::is_nerd_pua(57344));
     bad = bad + fail_if("cat U+1F680 == emoji", libunic::category::category_name(libunic::category::classify(128640)) == "emoji");
     bad = bad + fail_if("cat U+4E2D == cjk", libunic::category::category_name(libunic::category::classify(20013)) == "cjk");
@@ -125,6 +135,7 @@ pro test_category(): int = {
     bad = bad + fail_if("buzz emoji", libunic::category::classify_buzz(128640) == libunic::category::BUZZ_EMOJI);
     bad = bad + fail_if("buzz cjk", libunic::category::classify_buzz(20013) == libunic::category::BUZZ_CJK);
     bad = bad + fail_if("buzz text", libunic::category::classify_buzz(65) == libunic::category::BUZZ_TEXT);
+    bad = bad + fail_if("buzz_category_name all 8 buckets", libunic::category::buzz_category_name(libunic::category::BUZZ_TEXT) == "text" and libunic::category::buzz_category_name(libunic::category::BUZZ_NERD_PUA) == "nerd_pua" and libunic::category::buzz_category_name(libunic::category::BUZZ_EMOJI) == "emoji" and libunic::category::buzz_category_name(libunic::category::BUZZ_DINGBAT) == "dingbat" and libunic::category::buzz_category_name(libunic::category::BUZZ_MATH_ARROW) == "math_arrow" and libunic::category::buzz_category_name(libunic::category::BUZZ_GEOMETRIC) == "geometric" and libunic::category::buzz_category_name(libunic::category::BUZZ_SPRITE) == "sprite" and libunic::category::buzz_category_name(libunic::category::BUZZ_CJK) == "cjk");
     return bad;
 };
 

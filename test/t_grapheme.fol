@@ -133,6 +133,27 @@ pro test_grapheme_extras(): int = {
     };
     bad = bad + fail_if("GraphemeIter count == segment count (7)", ic == 7 and .len(segs) == 7);
 
+    // Malformed UTF-8 backward/forward parity & prev_grapheme_range_with / next_grapheme_bytes (P2-3).
+    var mal1: vec[u8] = { 226, 130 };
+    var mf1: libunic::grapheme::GraphemeSpan = libunic::grapheme::next_grapheme_bytes([bor]mal1, 0);
+    var mb1: libunic::grapheme::GraphemeSpan = libunic::grapheme::prev_grapheme_range([bor]mal1, 0, 2);
+    bad = bad + fail_if("malformed E2 82 fwd == bwd == [0,2)", mf1.start == 0 and mf1.end_ex == 2 and mb1.start == 0 and mb1.end_ex == 2);
+
+    var mal2: vec[u8] = { 240, 159, 146, 32 };
+    var mb2_last: libunic::grapheme::GraphemeSpan = libunic::grapheme::prev_grapheme_range([bor]mal2, 0, 4);
+    var mb2_first: libunic::grapheme::GraphemeSpan = libunic::grapheme::prev_grapheme_range([bor]mal2, 0, mb2_last.start);
+    bad = bad + fail_if("malformed F0 9F 92 20 bwd == [3,4) then [0,3)", mb2_last.start == 3 and mb2_last.end_ex == 4 and mb2_first.start == 0 and mb2_first.end_ex == 3);
+
+    var mal3: vec[u8] = { 226, 130, 204, 129 };
+    var mf3: libunic::grapheme::GraphemeSpan = libunic::grapheme::next_grapheme_range([bor]mal3, 0, 4);
+    var mb3: libunic::grapheme::GraphemeSpan = libunic::grapheme::prev_grapheme_range([bor]mal3, 0, 4);
+    bad = bad + fail_if("malformed E2 82 + U+0301 fwd == bwd == [0,4)", mf3.start == 0 and mf3.end_ex == 4 and mb3.start == 0 and mb3.end_ex == 4);
+
+    var kitty_b: vec[u8] = .str_bytes(kitty);
+    var kp_on: libunic::grapheme::GraphemeSpan = libunic::grapheme::prev_grapheme_range_with([bor]kitty_b, 0, .len(kitty_b), true);
+    var kp_off: libunic::grapheme::GraphemeSpan = libunic::grapheme::prev_grapheme_range_with([bor]kitty_b, 0, .len(kitty_b), false);
+    bad = bad + fail_if("prev_grapheme_range_with kitty on/off", kp_on.start == 0 and kp_on.end_ex == .len(kitty_b) and kp_off.start == 0 and kp_off.end_ex == .len(kitty_b));
+
     return bad;
 };
 

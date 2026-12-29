@@ -98,6 +98,26 @@ fun utf16_bytes_err_is(bytes[bor]: vec[u8], endian: libunic::scalar::Endian, wan
     return false;
 };
 
+fun utf16_bytes_err_at_is(
+    bytes[bor]: vec[u8],
+    endian: libunic::scalar::Endian,
+    want: libunic::scalar::UtfErrorKind,
+    want_off: int,
+    want_len: int
+): bol = {
+    var _ok: str = libunic::utf16::decode_bytes(bytes, endian) || on(e) {
+        return is_err_kind(e, want) and e.offset == want_off and e.len == want_len;
+    };
+    return false;
+};
+
+fun surrogate_pair_err_is(high: u16, low: u16, want: libunic::scalar::UtfErrorKind): bol = {
+    var _ok: u32 = libunic::utf16::decode_surrogate_pair(high, low) || on(e) {
+        return is_err_kind(e, want);
+    };
+    return false;
+};
+
 fun utf32_bytes_err_is(bytes[bor]: vec[u8], endian: libunic::scalar::Endian, want: libunic::scalar::UtfErrorKind): bol = {
     var _ok: str = libunic::utf32::decode_utf32_bytes(bytes, endian) || on(e) {
         return is_err_kind(e, want);
@@ -345,6 +365,12 @@ pro test_utf16_utf32_bom_lsp(): int = {
     bad = bad + fail_if("utf16 odd bytes strict", utf16_bytes_err_is([bor]odd16, libunic::scalar::Endian::Little, libunic::scalar::UtfErrorKind::OddByteLength));
     var odd16_lossy: str = libunic::utf16::decode_bytes_lossy([bor]odd16, libunic::scalar::Endian::Little);
     bad = bad + fail_if("utf16 odd bytes lossy", odd16_lossy == "A" + libunic::utf8::encode_cp(65533));
+
+    // UTF-16 decode_bytes byte-scaled error offsets/lengths and decode_surrogate_pair error kinds (P2-2).
+    var bad16_le: vec[u8] = { 65, 0, 0, 216 };
+    var bad16_be: vec[u8] = { 0, 65, 0, 66, 220, 0 };
+    bad = bad + fail_if("utf16 decode_bytes scales surrogate error offset*2 and len*2", utf16_bytes_err_at_is([bor]bad16_le, libunic::scalar::Endian::Little, libunic::scalar::UtfErrorKind::UnpairedHighSurrogate, 2, 2) and utf16_bytes_err_at_is([bor]bad16_be, libunic::scalar::Endian::Big, libunic::scalar::UtfErrorKind::UnpairedLowSurrogate, 4, 2));
+    bad = bad + fail_if("decode_surrogate_pair distinguishes OutOfRange/Low/High", surrogate_pair_err_is(65, 56320, libunic::scalar::UtfErrorKind::OutOfRange) and surrogate_pair_err_is(56320, 56320, libunic::scalar::UtfErrorKind::UnpairedLowSurrogate) and surrogate_pair_err_is(55296, 65, libunic::scalar::UtfErrorKind::UnpairedHighSurrogate) and surrogate_pair_err_is(55296, 55296, libunic::scalar::UtfErrorKind::UnpairedHighSurrogate));
 
     // UTF-32 LE & BE round-trip and malformed inputs.
     var u32_le: vec[u8] = libunic::utf32::encode_utf32_bytes(sample, libunic::scalar::Endian::Little);

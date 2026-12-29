@@ -220,8 +220,12 @@ fun[exp] next_grapheme_range(bytes[bor]: vec[u8], start: int, end_ex: int): Grap
     return next_grapheme_range_with(bytes, start, end_ex, true);
 };
 
-// Return the final grapheme cluster ending at `end_ex` within `[start, end_ex)`, matching forward boundaries exactly.
-fun[exp] prev_grapheme_range(bytes[bor]: vec[u8], start: int, end_ex: int): GraphemeSpan = {
+fun[exp] next_grapheme_bytes(bytes[bor]: vec[u8], start: int): GraphemeSpan = {
+    return next_grapheme_range_with(bytes, start, .len(bytes), true);
+};
+
+// Return the final grapheme cluster ending at `end_ex` within `[start, end_ex)`, matching forward boundaries identically.
+fun[exp] prev_grapheme_range_with(bytes[bor]: vec[u8], start: int, end_ex: int, kitty: bol): GraphemeSpan = {
     var n: int = .len(bytes);
     var s: int = clamp_pos(start, 0, n);
     var e: int = clamp_pos(end_ex, s, n);
@@ -247,21 +251,23 @@ fun[exp] prev_grapheme_range(bytes[bor]: vec[u8], start: int, end_ex: int): Grap
             anchor = s;
             break;
         };
-        var g: int = gb_id(step.cp, true);
-        if (g == 2 or g == 3) {
-            if (p < e) {
-                anchor = p;
-                break;
-            };
-        } else if (g == 0 and incb_id(step.cp) == 0 and not is_extpict_bit(step.cp)) {
-            if (prev_p == s) {
-                anchor = s;
-                break;
-            };
-            var before: utf8::Utf8Step = utf8::decode_prev(bytes, prev_p);
-            if (gb_id(before.cp, true) != 7) {
-                anchor = prev_p;
-                break;
+        if (step.valid) {
+            var g: int = gb_id(step.cp, kitty);
+            if (g == 2 or g == 3) {
+                if (p < e) {
+                    anchor = p;
+                    break;
+                };
+            } else if (g == 0 and incb_id(step.cp) == 0 and not is_extpict_bit(step.cp)) {
+                if (prev_p == s) {
+                    anchor = s;
+                    break;
+                };
+                var before: utf8::Utf8Step = utf8::decode_prev(bytes, prev_p);
+                if (prev_p - before.len < s or not before.valid or gb_id(before.cp, kitty) != 7) {
+                    anchor = prev_p;
+                    break;
+                };
             };
         };
         p = prev_p;
@@ -272,10 +278,14 @@ fun[exp] prev_grapheme_range(bytes[bor]: vec[u8], start: int, end_ex: int): Grap
     var[mut] cur_p: int = anchor;
     var[mut] last_span: GraphemeSpan = { start = anchor, end_ex = anchor, cp_count = 0, first_cp = 0 };
     while (cur_p < e) {
-        last_span = next_grapheme_range(bytes, cur_p, e);
+        last_span = next_grapheme_range_with(bytes, cur_p, e, kitty);
         cur_p = last_span.end_ex;
     };
     return last_span;
+};
+
+fun[exp] prev_grapheme_range(bytes[bor]: vec[u8], start: int, end_ex: int): GraphemeSpan = {
+    return prev_grapheme_range_with(bytes, start, end_ex, true);
 };
 
 fun[exp] is_grapheme_boundary(bytes[bor]: vec[u8], pos: int): bol = {

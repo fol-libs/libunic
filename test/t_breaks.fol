@@ -1,5 +1,39 @@
 // UAX #14 LineBreakTest.txt and UAX #29 WordBreakTest.txt / SentenceBreakTest.txt conformance tests.
 
+fun lb_kind_eq(a: libunic::linebreak::BreakKind, b: libunic::linebreak::BreakKind): bol = {
+    when(a) {
+        is(libunic::linebreak::BreakKind::Prohibited) {
+            when(b) { is(libunic::linebreak::BreakKind::Prohibited) { return true; } * { return false; } };
+        }
+        is(libunic::linebreak::BreakKind::Allowed) {
+            when(b) { is(libunic::linebreak::BreakKind::Allowed) { return true; } * { return false; } };
+        }
+        is(libunic::linebreak::BreakKind::Mandatory) {
+            when(b) { is(libunic::linebreak::BreakKind::Mandatory) { return true; } * { return false; } };
+        }
+    };
+};
+
+pro iter_matches_batch(text: str): bol = {
+    var batch: vec[libunic::linebreak::BreakOpportunity] = libunic::linebreak::line_breaks(text);
+    var[mut] it: libunic::linebreak::LineBreakIter = libunic::linebreak::line_iter_new(text);
+    var[mut] idx: int = 0;
+    while (true) {
+        var o: opt[libunic::linebreak::BreakOpportunity] = libunic::linebreak::line_iter_next([mut, bor]it);
+        when(o) {
+            on(op) {
+                if (idx >= .len(batch)) { return false; };
+                if (batch[idx].byte_offset != op.byte_offset or batch[idx].cp_index != op.cp_index or not lb_kind_eq(batch[idx].kind, op.kind)) {
+                    return false;
+                };
+                idx = idx + 1;
+            }
+            * { break; }
+        };
+    };
+    return idx == .len(batch);
+};
+
 fun lb_kind_breaks(k: libunic::linebreak::BreakKind): bol = {
     when(k) {
         is(libunic::linebreak::BreakKind::Prohibited) { return false; }
@@ -46,6 +80,10 @@ pro test_official_line_breaks(): int = {
                 if (got_b[i] != exp_b[i]) { ok = false; };
                 i = i + 1;
             };
+        };
+        if (ok) {
+            var s_case: str = libunic::utf8::encode_cps([bor]cps);
+            if (not iter_matches_batch(s_case)) { ok = false; };
         };
         if (not ok) {
             bad = bad + 1;
@@ -174,6 +212,7 @@ pro test_break_high_level_api(): int = {
         };
     };
     bad = bad + fail_if("LineBreakIter yields 3 breaks for 'hello world\\nfoo'", cnt == 3);
+    bad = bad + fail_if("LineBreakIter matches line_breaks on empty/multiline/LB9/LB25/LB30a", iter_matches_batch("") and iter_matches_batch("\n\n") and iter_matches_batch("a\r\nb\nc") and iter_matches_batch("$(123.45) 1,234.56\n🇺🇸🇯🇵🇺🇸 e" + libunic::utf8::encode_cp(769) + " 👨‍👩‍👧‍👦"));
 
     var w: vec[libunic::linebreak::TextSpan] = libunic::linebreak::words("Hello, don't stop! 3.14");
     bad = bad + fail_if("words() extracts 4 words", .len(w) == 4);
