@@ -1,6 +1,6 @@
 # libunic
 
-Pure-FOL Unicode foundation (UTF-8/16/32 codecs, UAX #11 display width, UAX #29 grapheme clusters, UAX #24 scripts, UAX #9 BiDi, UAX #14 line breaking, UAX #15 normalization, and case folding) with companion CLI. Zero external dependencies beyond FOL's bundled `std`.
+Pure-FOL Unicode foundation (UTF-8/16/32 codecs, UAX #11 display width, UAX #29 grapheme clusters, UAX #24 scripts, UAX #9 BiDi, UAX #14 line breaking, UAX #15 normalization, and case folding). Zero external dependencies beyond FOL's bundled `std`.
 
 ## Usage
 
@@ -24,7 +24,7 @@ oslo make fmt       # format all FOL files
 oslo make check     # typecheck and verify proofs
 oslo make test      # run test suite
 oslo make verify    # fmt-check + check + test
-oslo make build     # build static library + CLI into .fol/install/
+oslo make build     # build static library into .fol/install/
 ```
 
 ## License
