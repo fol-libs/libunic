@@ -1,0 +1,5 @@
+// Top-level libunic library facade.
+
+use std: pkg = {"std"};
+
+con[exp] VERSION: str = "0.1.0";
