@@ -22,6 +22,7 @@ pro[] main(): int = {
     bad = bad + run_norm();
     bad = bad + run_bidi();
     bad = bad + run_breaks();
+    bad = bad + run_parity();
     std::io::echo_str("failures: " + std::fmt::int_to_str(bad));
     return bad;
 };

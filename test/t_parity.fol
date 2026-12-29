@@ -1,0 +1,124 @@
+// Workspace parity tests for libbuzz, libftui, and libregx plus PLAN Section 3.2 bugfix regressions.
+
+pro test_libbuzz_parity(): int = {
+    var[mut] bad: int = 0;
+
+    var sample_cps: vec[u32] = { 65, 945, 10052, 20013, 128640, 983040 };
+    var enc: str = libunic::utf8::encode_cps([bor]sample_cps);
+    var dec: vec[u32] = libunic::utf8::decode_str(enc);
+    bad = bad + fail_if("buzz utf8 roundtrip", .len(dec) == 6 and dec[4] == 128640 and dec[5] == 983040);
+
+    var vs15: vec[u32] = { 10052, 65038 };
+    var vs16: vec[u32] = { 10052, 65039 };
+    var flag: vec[u32] = { 127482, 127480 };
+    bad = bad + fail_if("buzz cluster vs15/vs16/flag", libunic::width::cluster_width_cps([bor]vs15, true) == 1 and libunic::width::cluster_width_cps([bor]vs16, true) == 2 and libunic::width::cluster_width_cps([bor]flag, true) == 2);
+
+    var g_seq: vec[u32] = { 101, 769, 128105, 8205, 128187, 127482, 127480, 13, 10 };
+    var spans: vec[libunic::grapheme::ClusterSpan] = libunic::grapheme::segment_clusters_cps([bor]g_seq);
+    bad = bad + fail_if("buzz segment_clusters_cps 4 spans", .len(spans) == 4 and spans[0].end_ex == 2 and spans[1].end_ex == 5 and spans[2].end_ex == 7 and spans[3].end_ex == 9);
+
+    bad = bad + fail_if("buzz script tags", libunic::script::script_of(65) == libunic::script::SCRIPT_LATIN and libunic::script::script_of(1605) == libunic::script::SCRIPT_ARABIC and libunic::script::script_tag(libunic::script::SCRIPT_ARABIC) == "Arab");
+    bad = bad + fail_if("buzz categories", libunic::category::classify_buzz(65) == libunic::category::BUZZ_TEXT and libunic::category::classify_buzz(10052) == libunic::category::BUZZ_DINGBAT and libunic::category::classify_buzz(61563) == libunic::category::BUZZ_NERD_PUA and libunic::category::classify_buzz(985610) == libunic::category::BUZZ_NERD_PUA and libunic::category::classify_buzz(57520) == libunic::category::BUZZ_SPRITE and libunic::category::classify_buzz(9472) == libunic::category::BUZZ_SPRITE and libunic::category::classify_buzz(128640) == libunic::category::BUZZ_EMOJI and libunic::category::classify_buzz(20013) == libunic::category::BUZZ_CJK);
+
+    var arab: vec[u32] = { 1605, 1585, 1581, 1576, 1575 };
+    var ar_runs: vec[libunic::bidi::BidiRun] = libunic::bidi::resolve_runs_cps([bor]arab, libunic::bidi::BaseDir::Auto);
+    var[mut] ar_rtl: bol = false;
+    if (.len(ar_runs) == 1) {
+        when(ar_runs[0].dir) { is(libunic::bidi::Dir::Rtl) { ar_rtl = true; } * {} };
+    };
+    bad = bad + fail_if("buzz arabic bidi run RTL", ar_rtl);
+
+    var lb_cps: vec[u32] = libunic::utf8::decode_str("hello world\nfoo");
+    var lb: vec[libunic::linebreak::BreakKind] = libunic::linebreak::line_breaks_cps([bor]lb_cps);
+    var[mut] ok_lb: bol = false;
+    when(lb[5]) {
+        is(libunic::linebreak::BreakKind::Allowed) {
+            when(lb[1]) {
+                is(libunic::linebreak::BreakKind::Prohibited) {
+                    when(lb[11]) {
+                        is(libunic::linebreak::BreakKind::Mandatory) { ok_lb = true; }
+                        * {}
+                    };
+                }
+                * {}
+            };
+        }
+        * {}
+    };
+    bad = bad + fail_if("buzz linebreak allowed/prohibited/mandatory", ok_lb);
+    return bad;
+};
+
+pro test_libftui_parity(): int = {
+    var[mut] bad: int = 0;
+
+    var partial_u8: vec[u8] = { 240, 159 };
+    bad = bad + fail_if("ftui partial scan", is_scan_kind(libunic::utf8::scan_at([bor]partial_u8, 0).kind, libunic::utf8::ScanKind::Partial));
+
+    var no_zwj: libunic::width::WidthConfig = {
+        method = libunic::width::WidthMethod::NoZwj,
+        ambiguous = libunic::width::AmbiguousWidth::Narrow,
+        kitty_placeholder = true,
+        control_neg_one = false,
+    };
+    var astro: str = "👩" + libunic::utf8::encode_cp(8205) + "🚀";
+    bad = bad + fail_if("ftui zwj width unicode=2 no_zwj=4", libunic::width::str_width(astro) == 2 and libunic::width::str_width_with(astro, no_zwj) == 4);
+    bad = bad + fail_if("ftui heart VS16=2 VS15=1", libunic::width::str_width(libunic::utf8::encode_cp(10084) + libunic::utf8::encode_cp(65039)) == 2 and libunic::width::str_width(libunic::utf8::encode_cp(10084) + libunic::utf8::encode_cp(65038)) == 1);
+    bad = bad + fail_if("ftui ascii+VS16=1 lone VS15=0", libunic::width::str_width("a" + libunic::utf8::encode_cp(65039)) == 1 and libunic::width::str_width(libunic::utf8::encode_cp(65038)) == 0);
+
+    var jamo: str = libunic::utf8::encode_cp(4370) + libunic::utf8::encode_cp(4449) + libunic::utf8::encode_cp(4523);
+    bad = bad + fail_if("ftui hangul L+V+T jamo 1 cluster width=2", libunic::grapheme::grapheme_count(jamo) == 1 and libunic::width::str_width(jamo) == 2);
+
+    var zw_mix: str = libunic::utf8::encode_cp(8203) + libunic::utf8::encode_cp(8204) + libunic::utf8::encode_cp(8205) + libunic::utf8::encode_cp(8206) + libunic::utf8::encode_cp(8207) + libunic::utf8::encode_cp(173) + libunic::utf8::encode_cp(65279) + libunic::utf8::encode_cp(8238);
+    bad = bad + fail_if("ftui all zero-width/bidi controls width=0", libunic::width::str_width(zw_mix) == 0);
+
+    var fam4: str = "👨‍👩‍👧‍👦";
+    var tr_e: libunic::width::TruncatedText = libunic::width::truncate("🔥" + fam4 + "X", 3, libunic::width::default_config());
+    bad = bad + fail_if("ftui truncate preserves whole emoji cluster", tr_e.text == "🔥" and tr_e.width == 2);
+    var[mut] gc: libunic::width::GraphemeCache = libunic::width::grapheme_cache_new(8192);
+    bad = bad + fail_if("ftui GraphemeCache roundtrip", libunic::width::grapheme_cache_put([mut, bor]gc, fam4) == fam4);
+    return bad;
+};
+
+pro test_libregx_parity_and_8_bugfixes(): int = {
+    var[mut] bad: int = 0;
+
+    // libregx stepping & properties.
+    var s: str = "Aé中🦀";
+    var raw: vec[u8] = .str_bytes(s);
+    bad = bad + fail_if("regx decode_at + decode_prev", libunic::utf8::decode_at([bor]raw, 6).cp == 129408 and libunic::utf8::decode_prev([bor]raw, 10).cp == 129408);
+    bad = bad + fail_if("regx alpha/upper/lower/ci/space", libunic::props::is_alphabetic(233) and libunic::props::is_uppercase(201) and libunic::props::is_lowercase(233) and libunic::casing::cp_eq_ignore_case(201, 233, true) and libunic::casing::cp_eq_ignore_case(107, 8490, true) and libunic::props::is_white_space(160));
+
+    // Explicit PLAN Section 3.2 8-bugfix assertions:
+    // 1. Lone RI width == 1, pair == 2.
+    bad = bad + fail_if("bugfix #1 lone RI=1, pair=2", libunic::width::char_width(127482) == 1 and libunic::width::str_width("🇺🇸") == 2);
+    // 2. U+3099/U+309A voiced sound marks width == 0.
+    bad = bad + fail_if("bugfix #2 U+3099/U+309A width=0", libunic::width::char_width(12441) == 0 and libunic::width::char_width(12442) == 0);
+    // 3. U+200B ZWSP is GbClass::Control and breaks.
+    bad = bad + fail_if("bugfix #3 U+200B breaks", libunic::grapheme::grapheme_count("a" + libunic::utf8::encode_cp(8203) + "b") == 3);
+    // 4. char_width controls=0 vs wcwidth controls=-1 (NUL=0).
+    bad = bad + fail_if("bugfix #4 char_width vs wcwidth controls", libunic::width::char_width(7) == 0 and libunic::width::wcwidth(7) == -1 and libunic::width::wcwidth(0) == 0);
+    // 5. Full Unicode 16.0 CJK Ext I + Telugu/Malayalam GB9c.
+    var telugu_conj: str = libunic::utf8::encode_cp(3093) + libunic::utf8::encode_cp(3149) + libunic::utf8::encode_cp(3127);
+    bad = bad + fail_if("bugfix #5 CJK Ext I wide + Telugu GB9c", libunic::width::char_width(191472) == 2 and libunic::grapheme::grapheme_count(telugu_conj) == 1);
+    // 6. Streaming scan_at Partial vs early byte-2 Malformed.
+    var bad_ed: vec[u8] = { 237, 160 };
+    bad = bad + fail_if("bugfix #6 streaming early byte-2 reject", is_scan_kind(libunic::utf8::scan_at([bor]bad_ed, 0).kind, libunic::utf8::ScanKind::Malformed));
+    // 7. Full Unicode 16.0 punctuation + Cherokee/Georgian Mtavruli case folding.
+    bad = bad + fail_if("bugfix #7 Unicode punct + Georgian Mtavruli fold", libunic::props::match_prop(libunic::props::PROP_PUNCT, 1548) and libunic::casing::fold_simple(7312) == 4304 and libunic::casing::eq_ignore_case("Straße", "STRASSE"));
+    // 8. BiDi isolates/brackets + UAX #14 CJK/RI/quote breaks.
+    bad = bad + fail_if("bugfix #8 BiDi parens + UAX #14 RI break", libunic::bidi::visual_reorder_str("א(ב)", libunic::bidi::BaseDir::Rtl) == "(ב)א" and .len(libunic::linebreak::line_breaks("🇺🇸🇯🇵")) == 2);
+
+    return bad;
+};
+
+pro[exp] run_parity(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_libbuzz_parity();
+    bad = bad + test_libftui_parity();
+    bad = bad + test_libregx_parity_and_8_bugfixes();
+    if (bad == 0) {
+        std::io::echo_str("ok   t_parity (libbuzz + libftui + libregx parity & all 8 Section 3.2 bugfixes)");
+    };
+    return bad;
+};
