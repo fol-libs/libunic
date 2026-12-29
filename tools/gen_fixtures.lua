@@ -61,6 +61,69 @@ local function gen_grapheme_vectors()
   print(("  t_grapheme_vectors.fol: %d cases (%d bytes)"):format(count, #data))
 end
 
+local function gen_norm_vectors()
+  local path = ucd_dir .. "/tests/NormalizationTest.txt"
+  local f = assert(io.open(path, "r"))
+  local parts = {}
+  local count = 0
+  local part_id = -1
+  local part_seen = {}
+
+  local function parse_cps(s)
+    local seq = {}
+    for tok in s:gmatch("[0-9A-Fa-f]+") do seq[#seq + 1] = tonumber(tok, 16) end
+    return seq
+  end
+
+  for raw in f:lines() do
+    local pnum = raw:match("^@Part(%d+)")
+    if pnum then
+      part_id = tonumber(pnum)
+      part_seen[part_id] = 0
+    elseif not raw:match("^#") and raw:match(";") then
+      part_seen[part_id] = (part_seen[part_id] or 0) + 1
+      local idx = part_seen[part_id]
+      local take = false
+      if part_id == 0 or part_id == 3 or part_id == 4 or part_id == 5 then
+        take = true
+      elseif part_id == 2 then
+        take = (idx % 9 == 1)
+      elseif part_id == 1 then
+        take = (idx <= 50) or (idx % 70 == 1)
+      end
+      if take then
+        local cols = {}
+        for seg in raw:gmatch("([^;]*);") do
+          cols[#cols + 1] = parse_cps(seg)
+          if #cols == 5 then break end
+        end
+        if #cols == 5 then
+          local row = {}
+          for c = 1, 5 do
+            local seq = cols[c]
+            assert(#seq < 91)
+            row[#row + 1] = enc1(#seq)
+            for j = 1, #seq do row[#row + 1] = enc4(seq[j]) end
+          end
+          parts[#parts + 1] = table.concat(row)
+          count = count + 1
+        end
+      end
+    end
+  end
+  f:close()
+  local data = table.concat(parts)
+  local out = assert(io.open("test/t_norm_vectors.fol", "w"))
+  out:write(("// Official Unicode 16.0.0 NormalizationTest.txt vectors (%d rows: 100%% Part0/3/4/5 + stratified Part1/2).\n\n"):format(count))
+  out:write(("con NORM_TEST_COUNT: int = %d;\n"):format(count))
+  out:write(('con NORM_TEST_DATA: str = "%s";\n'):format(data))
+  out:close()
+  print(("  t_norm_vectors.fol: %d rows (%d bytes)"):format(count, #data))
+end
+
 if not only or only == "grapheme" then
   gen_grapheme_vectors()
+end
+if not only or only == "norm" then
+  gen_norm_vectors()
 end

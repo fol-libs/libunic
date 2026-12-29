@@ -913,6 +913,299 @@ local function gen_width()
   ))
 end
 
+-- Phase 4: UAX #15 Normalization (QC 3-stage trie, NFD/NFKD pre-expanded pools, NFC composition pairs).
+local function gen_norm()
+  local udata = parse_unicode_data()
+  local raw_decomp = {}
+  local is_compat = {}
+
+  for cp, fields in pairs(udata) do
+    local d = fields[6]
+    if d and d ~= "" then
+      local compat = false
+      local s = d
+      if s:sub(1, 1) == "<" then
+        compat = true
+        s = s:gsub("^<[^>]+>%s*", "")
+      end
+      local seq = {}
+      for tok in s:gmatch("[0-9A-Fa-f]+") do
+        seq[#seq + 1] = tonumber(tok, 16)
+      end
+      if #seq > 0 then
+        raw_decomp[cp] = seq
+        is_compat[cp] = compat
+      end
+    end
+  end
+
+  local ccc = {}
+  parse_ranges("extracted/DerivedCombiningClass.txt", function(lo, hi, val)
+    local v = tonumber(val) or 0
+    if v ~= 0 then
+      for c = lo, hi do ccc[c] = v end
+    end
+  end)
+
+  local function canon_order(seq)
+    local n = #seq
+    for j = 2, n do
+      local c = seq[j]
+      local cc = ccc[c] or 0
+      if cc ~= 0 then
+        local k = j - 1
+        while k >= 1 and (ccc[seq[k]] or 0) > cc do
+          seq[k + 1] = seq[k]
+          k = k - 1
+        end
+        seq[k + 1] = c
+      end
+    end
+  end
+
+  local function expand_canon(cp, out)
+    if cp >= 0xAC00 and cp <= 0xD7A3 then
+      local s_idx = cp - 0xAC00
+      out[#out + 1] = 0x1100 + (s_idx // 588)
+      out[#out + 1] = 0x1161 + ((s_idx % 588) // 28)
+      local t_idx = s_idx % 28
+      if t_idx > 0 then out[#out + 1] = 0x11A7 + t_idx end
+      return
+    end
+    local seq = raw_decomp[cp]
+    if seq and not is_compat[cp] then
+      for _, sub in ipairs(seq) do expand_canon(sub, out) end
+    else
+      out[#out + 1] = cp
+    end
+  end
+
+  local function expand_compat(cp, out)
+    if cp >= 0xAC00 and cp <= 0xD7A3 then
+      expand_canon(cp, out)
+      return
+    end
+    local seq = raw_decomp[cp]
+    if seq then
+      for _, sub in ipairs(seq) do expand_compat(sub, out) end
+    else
+      out[#out + 1] = cp
+    end
+  end
+
+  local function seq_eq(a, b)
+    if #a ~= #b then return false end
+    for j = 1, #a do if a[j] ~= b[j] then return false end end
+    return true
+  end
+
+  local nfd_map = {}
+  local nfkd_map = {}
+  for cp in pairs(raw_decomp) do
+    local d_can = {}
+    expand_canon(cp, d_can)
+    canon_order(d_can)
+    if not (#d_can == 1 and d_can[1] == cp) then
+      nfd_map[cp] = d_can
+    end
+    local d_com = {}
+    expand_compat(cp, d_com)
+    canon_order(d_com)
+    if not (#d_com == 1 and d_com[1] == cp) then
+      if not nfd_map[cp] or not seq_eq(d_com, nfd_map[cp]) then
+        nfkd_map[cp] = d_com
+      end
+    end
+  end
+
+  -- Build deduplicated 3-byte Base91 scalar pool.
+  local pool = {}
+  local pool_map = {}
+  local function add_seq(seq)
+    local parts = {}
+    for j = 1, #seq do
+      assert(seq[j] < 753571, "decomp target exceeds 3-byte Base91: " .. tostring(seq[j]))
+      parts[j] = enc3(seq[j])
+    end
+    local key = table.concat(parts)
+    local off = pool_map[key]
+    if not off then
+      off = #pool
+      pool_map[key] = off
+      for j = 1, #seq do pool[#pool + 1] = seq[j] end
+    end
+    assert(#seq < 32 and (off * 32 + #seq) < 753571, "decomp desc overflow")
+    return off * 32 + #seq
+  end
+
+  local function encode_decomp_table(map)
+    local keys = {}
+    for cp in pairs(map) do
+      assert(cp < 753571, "decomp key exceeds 3-byte Base91: " .. tostring(cp))
+      keys[#keys + 1] = cp
+    end
+    table.sort(keys)
+    local k_parts, d_parts = {}, {}
+    for idx, cp in ipairs(keys) do
+      k_parts[idx] = enc3(cp)
+      d_parts[idx] = enc3(add_seq(map[cp]))
+    end
+    return table.concat(k_parts), table.concat(d_parts), #keys
+  end
+
+  local nfd_k, nfd_d, nfd_n = encode_decomp_table(nfd_map)
+  local nfkd_k, nfkd_d, nfkd_n = encode_decomp_table(nfkd_map)
+  local pool_parts = {}
+  for idx = 1, #pool do pool_parts[idx] = enc3(pool[idx]) end
+  local pool_s = table.concat(pool_parts)
+
+  -- Canonical composition pairs (excluding Full_Composition_Exclusion and Hangul).
+  local excl = {}
+  for _, raw in ipairs(read_lines("DerivedNormalizationProps.txt")) do
+    local line = raw:gsub("#.*$", "")
+    local range_s, prop_s = line:match("^%s*([0-9A-Fa-f%.]+)%s*;%s*Full_Composition_Exclusion")
+    if range_s then
+      local lo_s, hi_s = range_s:match("^([0-9A-Fa-f]+)%.%.([0-9A-Fa-f]+)$")
+      local lo = tonumber(lo_s or range_s, 16)
+      local hi = tonumber(hi_s or range_s, 16)
+      for c = lo, hi do excl[c] = true end
+    end
+  end
+
+  local comp_pairs = {}
+  for cp, seq in pairs(raw_decomp) do
+    if not is_compat[cp] and #seq == 2 and not excl[cp] and not (cp >= 0xAC00 and cp <= 0xD7A3) then
+      assert(seq[1] < 753571 and seq[2] < 753571 and cp < 753571, "comp pair exceeds 3-byte Base91")
+      comp_pairs[#comp_pairs + 1] = { a = seq[1], b = seq[2], c = cp }
+    end
+  end
+  table.sort(comp_pairs, function(x, y)
+    if x.a ~= y.a then return x.a < y.a end
+    return x.b < y.b
+  end)
+  local comp_parts = {}
+  for idx, p in ipairs(comp_pairs) do
+    comp_parts[idx] = enc3(p.a) .. enc3(p.b) .. enc3(p.c)
+  end
+  local comp_s = table.concat(comp_parts)
+
+  -- Quick-check flags 3-stage trie (NFD:1b | NFKD:1b | NFC:2b | NFKC:2b -> 0..63 in 1 Base91 byte).
+  local qc_nfd, qc_nfkd, qc_nfc, qc_nfkc = {}, {}, {}, {}
+  for _, raw in ipairs(read_lines("DerivedNormalizationProps.txt")) do
+    local line = raw:gsub("#.*$", "")
+    local range_s, prop_s, val_s = line:match("^%s*([0-9A-Fa-f%.]+)%s*;%s*([%w_]+)%s*;%s*([YNM])")
+    if range_s and prop_s and val_s then
+      local lo_s, hi_s = range_s:match("^([0-9A-Fa-f]+)%.%.([0-9A-Fa-f]+)$")
+      local lo = tonumber(lo_s or range_s, 16)
+      local hi = tonumber(hi_s or range_s, 16)
+      local code = (val_s == "N") and 1 or ((val_s == "M") and 2 or 0)
+      if prop_s == "NFD_QC" then for c = lo, hi do qc_nfd[c] = code end
+      elseif prop_s == "NFKD_QC" then for c = lo, hi do qc_nfkd[c] = code end
+      elseif prop_s == "NFC_QC" then for c = lo, hi do qc_nfc[c] = code end
+      elseif prop_s == "NFKC_QC" then for c = lo, hi do qc_nfkc[c] = code end
+      end
+    end
+  end
+
+  for c = 0x40000, 0xDFFFF do
+    assert((qc_nfd[c] or 0) == 0 and (qc_nfkd[c] or 0) == 0 and (qc_nfc[c] or 0) == 0 and (qc_nfkc[c] or 0) == 0, "unexpected QC in planes 4..13")
+  end
+  for c = 0xF0000, 0x10FFFF do
+    assert((qc_nfd[c] or 0) == 0 and (qc_nfkd[c] or 0) == 0 and (qc_nfc[c] or 0) == 0 and (qc_nfkc[c] or 0) == 0, "unexpected QC in planes 15..16")
+  end
+
+  local s1, s2, s3, sb_count, blk_count = build_trie3(function(cp)
+    return (qc_nfd[cp] or 0)
+      | ((qc_nfkd[cp] or 0) << 1)
+      | ((qc_nfc[cp] or 0) << 2)
+      | ((qc_nfkc[cp] or 0) << 4)
+  end, 1)
+
+  local total_bytes = #s1 + #s2 + #s3 + #nfd_k + #nfd_d + #nfkd_k + #nfkd_d + #pool_s + #comp_s
+  local out = {
+    ("// Generated from Unicode %s UCD (nfd=%d, nfkd=%d, pool=%d, comp=%d, bytes=%d)."):format(
+      manifest.version, nfd_n, nfkd_n, #pool, #comp_pairs, total_bytes
+    ),
+    "",
+    emit_str_const("NORM_QC_S1", s1),
+    emit_str_const("NORM_QC_S2", s2),
+    emit_str_const("NORM_QC_S3", s3),
+    ("con[exp] NORM_NFD_COUNT: int = %d;"):format(nfd_n),
+    emit_str_const("NORM_NFD_KEYS", nfd_k),
+    emit_str_const("NORM_NFD_DESCS", nfd_d),
+    ("con[exp] NORM_NFKD_COUNT: int = %d;"):format(nfkd_n),
+    emit_str_const("NORM_NFKD_KEYS", nfkd_k),
+    emit_str_const("NORM_NFKD_DESCS", nfkd_d),
+    emit_str_const("NORM_POOL", pool_s),
+    ("con[exp] NORM_COMP_COUNT: int = %d;"):format(#comp_pairs),
+    emit_str_const("NORM_COMP_DATA", comp_s),
+    "",
+    "fun[exp] norm_qc_packed(cp: u32): int = {",
+    "    var cc: int = compact_cp(cp);",
+    "    if (cc < 0) { return 0; };",
+    "    return trie3_get1(NORM_QC_S1, NORM_QC_S2, NORM_QC_S3, cc);",
+    "};",
+    "",
+    "fun key3_find(table: str, count: int, cp: u32): int = {",
+    "    var c: int = scalar::from_u32(cp);",
+    "    if (c >= 753571) { return -1; };",
+    "    var[mut] lo: int = 0;",
+    "    var[mut] hi: int = count - 1;",
+    "    while (lo <= hi) {",
+    "        var mid: int = lo + ((hi - lo) / 2);",
+    "        var k: int = b91_3(table, mid * 3);",
+    "        if (c < k) { hi = mid - 1; }",
+    "        else if (c > k) { lo = mid + 1; }",
+    "        else { return mid; };",
+    "    };",
+    "    return -1;",
+    "};",
+    "",
+    "fun[exp] norm_nfd_desc(cp: u32): int = {",
+    "    var idx: int = key3_find(NORM_NFD_KEYS, NORM_NFD_COUNT, cp);",
+    "    if (idx < 0) { return -1; };",
+    "    return b91_3(NORM_NFD_DESCS, idx * 3);",
+    "};",
+    "",
+    "fun[exp] norm_nfkd_desc(cp: u32): int = {",
+    "    var idx: int = key3_find(NORM_NFKD_KEYS, NORM_NFKD_COUNT, cp);",
+    "    if (idx < 0) { return norm_nfd_desc(cp); };",
+    "    return b91_3(NORM_NFKD_DESCS, idx * 3);",
+    "};",
+    "",
+    "fun[exp] norm_pool_at(idx: int): u32 = {",
+    "    return scalar::to_u32(b91_3(NORM_POOL, idx * 3));",
+    "};",
+    "",
+    "fun[exp] norm_comp_find(starter: u32, combiner: u32): int = {",
+    "    var a: int = scalar::from_u32(starter);",
+    "    var b: int = scalar::from_u32(combiner);",
+    "    if (a >= 753571 or b >= 753571) { return -1; };",
+    "    var[mut] lo: int = 0;",
+    "    var[mut] hi: int = NORM_COMP_COUNT - 1;",
+    "    while (lo <= hi) {",
+    "        var mid: int = lo + ((hi - lo) / 2);",
+    "        var base: int = mid * 9;",
+    "        var ka: int = b91_3(NORM_COMP_DATA, base);",
+    "        if (a < ka) { hi = mid - 1; }",
+    "        else if (a > ka) { lo = mid + 1; }",
+    "        else {",
+    "            var kb: int = b91_3(NORM_COMP_DATA, base + 3);",
+    "            if (b < kb) { hi = mid - 1; }",
+    "            else if (b > kb) { lo = mid + 1; }",
+    "            else { return b91_3(NORM_COMP_DATA, base + 6); };",
+    "        };",
+    "    };",
+    "    return -1;",
+    "};",
+    "",
+  }
+  write_fol(out_dir .. "/norm_data.fol", table.concat(out, "\n"))
+  print(("  norm_data.fol: nfd=%d, nfkd=%d, pool=%d, comp=%d, qc_sb=%d, qc_blk=%d (%.1f KiB)"):format(
+    nfd_n, nfkd_n, #pool, #comp_pairs, sb_count, blk_count, total_bytes / 1024
+  ))
+end
+
 ensure_ucd_files()
 print(("Verified %d Unicode %s UCD files in %s"):format(#manifest.files, manifest.version, ucd_dir))
 
@@ -926,6 +1219,7 @@ local generators = {
   { name = "case", fn = gen_case },
   { name = "grapheme", fn = gen_grapheme },
   { name = "width", fn = gen_width },
+  { name = "norm", fn = gen_norm },
 }
 
 local ran = 0

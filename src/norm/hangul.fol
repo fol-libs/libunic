@@ -1,0 +1,124 @@
+// Algorithmic Hangul decomposition/composition and UAX #15 canonical ordering.
+
+con[exp] S_BASE: int = 44032;
+con[exp] L_BASE: int = 4352;
+con[exp] V_BASE: int = 4449;
+con[exp] T_BASE: int = 4519;
+con[exp] L_COUNT: int = 19;
+con[exp] V_COUNT: int = 21;
+con[exp] T_COUNT: int = 28;
+con[exp] N_COUNT: int = 588;
+con[exp] S_COUNT: int = 11172;
+
+fun[exp] is_hangul_syllable(cp: u32): bol = {
+    return cp >= 44032 and cp <= 55203;
+};
+
+fun[exp] is_hangul_l(cp: u32): bol = {
+    return cp >= 4352 and cp <= 4370;
+};
+
+fun[exp] is_hangul_v(cp: u32): bol = {
+    return cp >= 4449 and cp <= 4469;
+};
+
+fun[exp] is_hangul_t(cp: u32): bol = {
+    return cp >= 4520 and cp <= 4546;
+};
+
+// Algorithmically compose Hangul L+V -> LV or LV+T -> LVT, returning 0 if not composable.
+fun hangul_compose_pair(starter: u32, combiner: u32): u32 = {
+    var a: int = scalar::from_u32(starter);
+    var b: int = scalar::from_u32(combiner);
+    if (a >= L_BASE and a < L_BASE + L_COUNT and b >= V_BASE and b < V_BASE + V_COUNT) {
+        var l_idx: int = a - L_BASE;
+        var v_idx: int = b - V_BASE;
+        return scalar::to_u32(S_BASE + (l_idx * N_COUNT) + (v_idx * T_COUNT));
+    };
+    if (a >= S_BASE and a < S_BASE + S_COUNT and ((a - S_BASE) % T_COUNT) == 0) {
+        if (b > T_BASE and b < T_BASE + T_COUNT) {
+            return scalar::to_u32(a + (b - T_BASE));
+        };
+    };
+    return 0;
+};
+
+// Stable insertion sort on non-zero CCC combining sequences within [start, end_ex).
+pro[exp] canonical_order(cps[mut, bor]: vec[u32], start: int, end_ex: int): non = {
+    var n: int = .len(cps);
+    var[mut] s: int = start;
+    var[mut] e: int = end_ex;
+    if (s < 0) { s = 0; };
+    if (e > n) { e = n; };
+    var[mut] i: int = s;
+    while (i < e) {
+        var cc: u8 = props::combining_class(cps[i]);
+        if (cc > 0) {
+            var cur: u32 = cps[i];
+            var[mut] j: int = i;
+            while (j > s) {
+                var prev_cc: u8 = props::combining_class(cps[j - 1]);
+                if (prev_cc > cc) {
+                    cps[j] = cps[j - 1];
+                    j = j - 1;
+                } else {
+                    break;
+                };
+            };
+            cps[j] = cur;
+        };
+        i = i + 1;
+    };
+    return;
+};
+
+// Pure helper for canonical ordering inside functional normalization pipelines.
+fun canonical_order_vec(cps: vec[u32]): vec[u32] = {
+    var[mut] out: vec[u32] = [mov]cps;
+    var n: int = .len(out);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var cc: u8 = props::combining_class(out[i]);
+        if (cc > 0) {
+            var cur: u32 = out[i];
+            var[mut] j: int = i;
+            while (j > 0) {
+                var prev_cc: u8 = props::combining_class(out[j - 1]);
+                if (prev_cc > cc) {
+                    out[j] = out[j - 1];
+                    j = j - 1;
+                } else {
+                    break;
+                };
+            };
+            out[j] = cur;
+        };
+        i = i + 1;
+    };
+    return out;
+};
+
+// UAX #15 Section 12 Stream-Safe Text Process: insert U+034F CGJ after 30 consecutive non-starters.
+fun[exp] stream_safe_cps(cps[bor]: vec[u32]): vec[u32] = {
+    var n: int = .len(cps);
+    var[mut] out: vec[u32] = {};
+    out.reserve(n);
+    var[mut] non_starters: int = 0;
+    var[mut] i: int = 0;
+    while (i < n) {
+        var cp: u32 = cps[i];
+        var cc: u8 = props::combining_class(cp);
+        if (cc == 0) {
+            non_starters = 0;
+        } else {
+            if (non_starters >= 30) {
+                out.push(847);
+                non_starters = 0;
+            };
+            non_starters = non_starters + 1;
+        };
+        out.push(cp);
+        i = i + 1;
+    };
+    return out;
+};

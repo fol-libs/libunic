@@ -1,0 +1,301 @@
+// UAX #15 Unicode 16.0.0 Normalization (NFC, NFD, NFKC, NFKD), Quick-Check, and diacritic stripping.
+
+use std: pkg = {"std"};
+use scalar: loc = {"../scalar"};
+use utf8: loc = {"../utf8"};
+use tables: loc = {"../tables"};
+use props: loc = {"../props"};
+
+typ[exp] NormForm: ent = {
+    con Nfc;
+    con Nfd;
+    con Nfkc;
+    con Nfkd;
+};
+
+typ[exp] QuickCheck: ent = {
+    con Yes;
+    con No;
+    con Maybe;
+};
+
+fun qc_code_for(cp: u32, form: NormForm): int = {
+    var p: int = tables::norm_qc_packed(cp);
+    when(form) {
+        is(NormForm::Nfd) { return .bit_and(p, 1); }
+        is(NormForm::Nfkd) { return .bit_and(.ushr(p, 1), 1); }
+        is(NormForm::Nfc) { return .bit_and(.ushr(p, 2), 3); }
+        is(NormForm::Nfkc) { return .bit_and(.ushr(p, 4), 3); }
+    };
+};
+
+// Fast UAX #15 quick-check with zero-allocation ASCII fast-path.
+fun[exp] quick_check_bytes(bytes[bor]: vec[u8], form: NormForm): QuickCheck = {
+    var n: int = .len(bytes);
+    var[mut] pos: int = 0;
+    var[mut] last_ccc: u8 = 0;
+    var[mut] maybe: bol = false;
+    while (pos < n) {
+        var b0: int = .widen(bytes[pos]);
+        if (b0 < 128) {
+            last_ccc = 0;
+            pos = pos + 1;
+        } else {
+            var step: utf8::Utf8Step = utf8::decode_at(bytes, pos);
+            var cp: u32 = step.cp;
+            var cc: u8 = props::combining_class(cp);
+            if (last_ccc > cc and cc != 0) {
+                return QuickCheck::No;
+            };
+            var qc: int = qc_code_for(cp, form);
+            if (qc == 1) { return QuickCheck::No; };
+            if (qc == 2) { maybe = true; };
+            last_ccc = cc;
+            if (step.len <= 0) { pos = pos + 1; } else { pos = pos + step.len; };
+        };
+    };
+    if (maybe) { return QuickCheck::Maybe; };
+    return QuickCheck::Yes;
+};
+
+pro[exp] canonical_decompose_cp(out[mut, bor]: vec[u32], cp: u32): non = {
+    if (cp < 128) {
+        out.push(cp);
+        return;
+    };
+    if (is_hangul_syllable(cp)) {
+        var s_idx: int = scalar::from_u32(cp) - S_BASE;
+        out.push(scalar::to_u32(L_BASE + (s_idx / N_COUNT)));
+        out.push(scalar::to_u32(V_BASE + ((s_idx % N_COUNT) / T_COUNT)));
+        var t_idx: int = s_idx % T_COUNT;
+        if (t_idx > 0) {
+            out.push(scalar::to_u32(T_BASE + t_idx));
+        };
+        return;
+    };
+    var desc: int = tables::norm_nfd_desc(cp);
+    if (desc < 0) {
+        out.push(cp);
+        return;
+    };
+    var off: int = .ushr(desc, 5);
+    var cnt: int = .bit_and(desc, 31);
+    var[mut] i: int = 0;
+    while (i < cnt) {
+        out.push(tables::norm_pool_at(off + i));
+        i = i + 1;
+    };
+    return;
+};
+
+pro[exp] compat_decompose_cp(out[mut, bor]: vec[u32], cp: u32): non = {
+    if (cp < 128) {
+        out.push(cp);
+        return;
+    };
+    if (is_hangul_syllable(cp)) {
+        canonical_decompose_cp(out, cp);
+        return;
+    };
+    var desc: int = tables::norm_nfkd_desc(cp);
+    if (desc < 0) {
+        out.push(cp);
+        return;
+    };
+    var off: int = .ushr(desc, 5);
+    var cnt: int = .bit_and(desc, 31);
+    var[mut] i: int = 0;
+    while (i < cnt) {
+        out.push(tables::norm_pool_at(off + i));
+        i = i + 1;
+    };
+    return;
+};
+
+fun[exp] canonical_compose_pair(starter: u32, combiner: u32): opt[u32] = {
+    var h: u32 = hangul_compose_pair(starter, combiner);
+    if (h != 0) { return h; };
+    var c: int = tables::norm_comp_find(starter, combiner);
+    if (c < 0) { return nil; };
+    return scalar::to_u32(c);
+};
+
+fun decompose_bytes_to_cps(bytes[bor]: vec[u8], compat: bol): vec[u32] = {
+    var n: int = .len(bytes);
+    var[mut] out: vec[u32] = {};
+    out.reserve(n);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var b0: int = .widen(bytes[pos]);
+        if (b0 < 128) {
+            out.push(scalar::to_u32(b0));
+            pos = pos + 1;
+        } else {
+            var step: utf8::Utf8Step = utf8::decode_at(bytes, pos);
+            var cp: u32 = step.cp;
+            if (is_hangul_syllable(cp)) {
+                var s_idx: int = scalar::from_u32(cp) - S_BASE;
+                out.push(scalar::to_u32(L_BASE + (s_idx / N_COUNT)));
+                out.push(scalar::to_u32(V_BASE + ((s_idx % N_COUNT) / T_COUNT)));
+                var t_idx: int = s_idx % T_COUNT;
+                if (t_idx > 0) {
+                    out.push(scalar::to_u32(T_BASE + t_idx));
+                };
+            } else {
+                var[mut] desc: int = -1;
+                if (compat) {
+                    desc = tables::norm_nfkd_desc(cp);
+                } else {
+                    desc = tables::norm_nfd_desc(cp);
+                };
+                if (desc < 0) {
+                    out.push(cp);
+                } else {
+                    var off: int = .ushr(desc, 5);
+                    var cnt: int = .bit_and(desc, 31);
+                    var[mut] i: int = 0;
+                    while (i < cnt) {
+                        out.push(tables::norm_pool_at(off + i));
+                        i = i + 1;
+                    };
+                };
+            };
+            if (step.len <= 0) { pos = pos + 1; } else { pos = pos + step.len; };
+        };
+    };
+    return canonical_order_vec([mov]out);
+};
+
+// Greedy canonical composition over canonically ordered scalars, respecting blocked combiners.
+fun compose_ordered_cps(cps[bor]: vec[u32]): vec[u32] = {
+    var n: int = .len(cps);
+    var[mut] out: vec[u32] = {};
+    out.reserve(n);
+    var[mut] starter_idx: int = -1;
+    var[mut] last_ccc: u8 = 0;
+    var[mut] i: int = 0;
+    while (i < n) {
+        var ch: u32 = cps[i];
+        var ch_ccc: u8 = props::combining_class(ch);
+        var[mut] composed: bol = false;
+        if (starter_idx >= 0 and (last_ccc == 0 or last_ccc < ch_ccc)) {
+            var comp_opt: opt[u32] = canonical_compose_pair(out[starter_idx], ch);
+            when(comp_opt) {
+                on(comp) {
+                    out[starter_idx] = comp;
+                    composed = true;
+                }
+                * {}
+            };
+        };
+        if (not composed) {
+            if (ch_ccc == 0) {
+                starter_idx = .len(out);
+                last_ccc = 0;
+            } else {
+                last_ccc = ch_ccc;
+            };
+            out.push(ch);
+        };
+        i = i + 1;
+    };
+    return out;
+};
+
+fun normalize_bytes_to_cps(bytes[bor]: vec[u8], form: NormForm): vec[u32] = {
+    var[mut] compat: bol = false;
+    var[mut] do_compose: bol = false;
+    when(form) {
+        is(NormForm::Nfc) { compat = false; do_compose = true; }
+        is(NormForm::Nfd) { compat = false; do_compose = false; }
+        is(NormForm::Nfkc) { compat = true; do_compose = true; }
+        is(NormForm::Nfkd) { compat = true; do_compose = false; }
+    };
+    var decomp: vec[u32] = decompose_bytes_to_cps(bytes, compat);
+    if (do_compose) {
+        return compose_ordered_cps([bor]decomp);
+    };
+    return decomp;
+};
+
+fun[exp] normalize(text: str, form: NormForm): str = {
+    var raw: vec[u8] = .str_bytes(text);
+    var qc: QuickCheck = quick_check_bytes([bor]raw, form);
+    when(qc) {
+        is(QuickCheck::Yes) { return text; }
+        * {}
+    };
+    var cps: vec[u32] = normalize_bytes_to_cps([bor]raw, form);
+    return utf8::encode_cps([bor]cps);
+};
+
+fun[exp] is_normalized(text: str, form: NormForm): bol = {
+    var raw: vec[u8] = .str_bytes(text);
+    var qc: QuickCheck = quick_check_bytes([bor]raw, form);
+    when(qc) {
+        is(QuickCheck::Yes) { return true; }
+        is(QuickCheck::No) { return false; }
+        is(QuickCheck::Maybe) {
+            var cps: vec[u32] = normalize_bytes_to_cps([bor]raw, form);
+            return utf8::encode_cps([bor]cps) == text;
+        }
+    };
+};
+
+fun[exp] to_nfc(text: str): str = {
+    return normalize(text, NormForm::Nfc);
+};
+
+fun[exp] to_nfd(text: str): str = {
+    return normalize(text, NormForm::Nfd);
+};
+
+fun[exp] to_nfkc(text: str): str = {
+    return normalize(text, NormForm::Nfkc);
+};
+
+fun[exp] to_nfkd(text: str): str = {
+    return normalize(text, NormForm::Nfkd);
+};
+
+pro[exp] normalize_into(out[mut, bor]: vec[u8], bytes[bor]: vec[u8], form: NormForm): non = {
+    var qc: QuickCheck = quick_check_bytes(bytes, form);
+    when(qc) {
+        is(QuickCheck::Yes) {
+            utf8::push_slice(out, bytes, 0, .len(bytes));
+            return;
+        }
+        * {}
+    };
+    var cps: vec[u32] = normalize_bytes_to_cps(bytes, form);
+    var n: int = .len(cps);
+    var[mut] i: int = 0;
+    while (i < n) {
+        utf8::push_cp(out, cps[i]);
+        i = i + 1;
+    };
+    return;
+};
+
+// Decompose to NFD and remove all nonspacing combining marks (Gc::Mn).
+fun[exp] strip_diacritics(text: str): str = {
+    var raw: vec[u8] = .str_bytes(text);
+    var nfd: vec[u32] = decompose_bytes_to_cps([bor]raw, false);
+    var n: int = .len(nfd);
+    var[mut] out: vec[u32] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var cp: u32 = nfd[i];
+        var[mut] is_mn: bol = false;
+        when(props::general_category(cp)) {
+            is(props::Gc::Mn) { is_mn = true; }
+            * {}
+        };
+        if (not is_mn) {
+            out.push(cp);
+        };
+        i = i + 1;
+    };
+    return utf8::encode_cps([bor]out);
+};

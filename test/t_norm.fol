@@ -1,0 +1,172 @@
+// UAX #15 Unicode 16.0.0 NormalizationTest.txt 5-column invariants, Hangul, quick-check, and diacritic tests.
+
+fun qc_is_yes(qc: libunic::norm::QuickCheck): bol = {
+    when(qc) {
+        is(libunic::norm::QuickCheck::Yes) { return true; }
+        * { return false; }
+    };
+};
+
+pro test_official_normalization_suite(): int = {
+    var[mut] bad: int = 0;
+    var[mut] pos: int = 0;
+    var[mut] row: int = 0;
+    while (row < NORM_TEST_COUNT) {
+        var[mut] cols: vec[str] = {};
+        var[mut] ci: int = 0;
+        while (ci < 5) {
+            var n: int = libunic::tables::b91_1(NORM_TEST_DATA, pos);
+            pos = pos + 1;
+            var[mut] cps: vec[u32] = {};
+            cps.reserve(n);
+            var[mut] j: int = 0;
+            while (j < n) {
+                cps.push(libunic::scalar::to_u32(libunic::tables::b91_4(NORM_TEST_DATA, pos)));
+                pos = pos + 4;
+                j = j + 1;
+            };
+            cols.push(libunic::utf8::encode_cps([bor]cps));
+            ci = ci + 1;
+        };
+
+        var c1: str = cols[0];
+        var c2: str = cols[1];
+        var c3: str = cols[2];
+        var c4: str = cols[3];
+        var c5: str = cols[4];
+
+        // UAX #15 5-column equalities:
+        // NFC: c2 == to_nfc(c1) == to_nfc(c2) == to_nfc(c3), c4 == to_nfc(c4) == to_nfc(c5)
+        // NFD: c3 == to_nfd(c1) == to_nfd(c2) == to_nfd(c3), c5 == to_nfd(c4) == to_nfd(c5)
+        // NFKC: c4 == to_nfkc(c1..c5)
+        // NFKD: c5 == to_nfkd(c1..c5)
+        var ok_nfc: bol = libunic::norm::to_nfc(c1) == c2
+        and libunic::norm::to_nfc(c2) == c2
+        and libunic::norm::to_nfc(c3) == c2
+        and libunic::norm::to_nfc(c4) == c4
+        and libunic::norm::to_nfc(c5) == c4;
+        var ok_nfd: bol = libunic::norm::to_nfd(c1) == c3
+        and libunic::norm::to_nfd(c2) == c3
+        and libunic::norm::to_nfd(c3) == c3
+        and libunic::norm::to_nfd(c4) == c5
+        and libunic::norm::to_nfd(c5) == c5;
+        var ok_nfkc: bol = libunic::norm::to_nfkc(c1) == c4
+        and libunic::norm::to_nfkc(c2) == c4
+        and libunic::norm::to_nfkc(c3) == c4
+        and libunic::norm::to_nfkc(c4) == c4
+        and libunic::norm::to_nfkc(c5) == c4;
+        var ok_nfkd: bol = libunic::norm::to_nfkd(c1) == c5
+        and libunic::norm::to_nfkd(c2) == c5
+        and libunic::norm::to_nfkd(c3) == c5
+        and libunic::norm::to_nfkd(c4) == c5
+        and libunic::norm::to_nfkd(c5) == c5;
+
+        if (not ok_nfc or not ok_nfd or not ok_nfkc or not ok_nfkd) {
+            bad = bad + 1;
+            if (bad <= 5) {
+                std::io::echo_str("FAIL NormalizationTest row #" + std::fmt::int_to_str(row));
+            };
+        };
+
+        // QuickCheck soundness: Yes implies output is byte-identical.
+        var b1: vec[u8] = .str_bytes(c1);
+        if (qc_is_yes(libunic::norm::quick_check_bytes([bor]b1, libunic::norm::NormForm::Nfc)) and c1 != c2) {
+            bad = bad + 1;
+        };
+        if (qc_is_yes(libunic::norm::quick_check_bytes([bor]b1, libunic::norm::NormForm::Nfd)) and c1 != c3) {
+            bad = bad + 1;
+        };
+        if (qc_is_yes(libunic::norm::quick_check_bytes([bor]b1, libunic::norm::NormForm::Nfkc)) and c1 != c4) {
+            bad = bad + 1;
+        };
+        if (qc_is_yes(libunic::norm::quick_check_bytes([bor]b1, libunic::norm::NormForm::Nfkd)) and c1 != c5) {
+            bad = bad + 1;
+        };
+
+        row = row + 1;
+    };
+    return bad;
+};
+
+// Verify all 11,172 Hangul syllables decompose and recompose algorithmically.
+pro test_hangul_and_helpers(): int = {
+    var[mut] bad: int = 0;
+    var[mut] decomp: vec[u32] = {};
+    var[mut] c: int = 44032;
+    while (c <= 55203) {
+        var cp: u32 = libunic::scalar::to_u32(c);
+        decomp.clear();
+        libunic::norm::canonical_decompose_cp([mut, bor]decomp, cp);
+        var n: int = .len(decomp);
+        if (n != 2 and n != 3) {
+            bad = bad + 1;
+        } else {
+            var lv_opt: opt[u32] = libunic::norm::canonical_compose_pair(decomp[0], decomp[1]);
+            when(lv_opt) {
+                on(lv) {
+                    if (n == 2) {
+                        if (lv != cp) { bad = bad + 1; };
+                    } else {
+                        var lvt_opt: opt[u32] = libunic::norm::canonical_compose_pair(lv, decomp[2]);
+                        when(lvt_opt) {
+                            on(lvt) { if (lvt != cp) { bad = bad + 1; }; }
+                            * { bad = bad + 1; }
+                        };
+                    };
+                }
+                * { bad = bad + 1; }
+            };
+        };
+        c = c + 1;
+    };
+
+    // ASCII fast-path, is_normalized, normalize_into, strip_diacritics, canonical_order, stream_safe.
+    var ascii_b: vec[u8] = .str_bytes("Hello, Unicode 16.0!");
+    bad = bad + fail_if("ASCII quick_check NFC == Yes", qc_is_yes(libunic::norm::quick_check_bytes([bor]ascii_b, libunic::norm::NormForm::Nfc)));
+    bad = bad + fail_if("ASCII is_normalized NFKC", libunic::norm::is_normalized("Hello, Unicode 16.0!", libunic::norm::NormForm::Nfkc));
+
+    var nfd_e: str = "e" + libunic::utf8::encode_cp(769);
+    bad = bad + fail_if("is_normalized NFD true / NFC false", libunic::norm::is_normalized(nfd_e, libunic::norm::NormForm::Nfd) and not libunic::norm::is_normalized(nfd_e, libunic::norm::NormForm::Nfc));
+    bad = bad + fail_if("to_nfc(e+acute) == é", libunic::norm::to_nfc(nfd_e) == "é");
+    bad = bad + fail_if("to_nfd(é) == e+acute", libunic::norm::to_nfd("é") == nfd_e);
+    bad = bad + fail_if("to_nfkc(ﬁ) == fi", libunic::norm::to_nfkc("ﬁ") == "fi");
+    bad = bad + fail_if("strip_diacritics Café naïve résumé", libunic::norm::strip_diacritics("Café naïve résumé") == "Cafe naive resume");
+
+    // normalize_into buffer writer.
+    var[mut] out: vec[u8] = {};
+    var src: vec[u8] = .str_bytes(nfd_e);
+    libunic::norm::normalize_into([mut, bor]out, [bor]src, libunic::norm::NormForm::Nfc);
+    bad = bad + fail_if("normalize_into NFC == é", .str_from_bytes(out) == "é");
+
+    // canonical_order reorders CCC 230 after CCC 220.
+    var[mut] marks: vec[u32] = { 97, 769, 803 };
+    libunic::norm::canonical_order([mut, bor]marks, 0, 3);
+    bad = bad + fail_if("canonical_order puts dot-below(220) before acute(230)", marks[0] == 97 and marks[1] == 803 and marks[2] == 769);
+
+    // stream_safe_cps inserts CGJ U+034F after 30 non-starters.
+    var[mut] long_marks: vec[u32] = { 97 };
+    var[mut] m_i: int = 0;
+    while (m_i < 35) {
+        long_marks.push(769);
+        m_i = m_i + 1;
+    };
+    var safe: vec[u32] = libunic::norm::stream_safe_cps([bor]long_marks);
+    bad = bad + fail_if("stream_safe inserts U+034F at index 31", .len(safe) == 37 and safe[31] == 847);
+
+    // compat_decompose_cp on U+FB03 'ﬃ'.
+    var[mut] ffi: vec[u32] = {};
+    libunic::norm::compat_decompose_cp([mut, bor]ffi, 64259);
+    bad = bad + fail_if("compat_decompose_cp ﬃ -> f,f,i", .len(ffi) == 3 and ffi[0] == 102 and ffi[1] == 102 and ffi[2] == 105);
+
+    return bad;
+};
+
+pro[exp] run_norm(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_official_normalization_suite();
+    bad = bad + test_hangul_and_helpers();
+    if (bad == 0) {
+        std::io::echo_str("ok   t_norm (1,500+ Unicode 16.0 NormalizationTest 5-col rows + all 11,172 Hangul + QC)");
+    };
+    return bad;
+};
