@@ -1,0 +1,28 @@
+[book]
+title = "libunic Documentation"
+authors = ["Trim Bresilla"]
+description = "Pure-FOL Unicode 16.0.0 foundation library (UTF codecs, properties, scripts, casing, graphemes, width, categories, normalization, BiDi, line/word/sentence breaking)."
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+default-theme = "coal"
+preferred-dark-theme = "coal"
+git-repository-url = "https://github.com/fol-libs/libunic"
+edit-url-template = "https://github.com/fol-libs/libunic/edit/main/book/{path}"
+fold.enable = true
+fold.level = 1
+
+[output.html.search]
+enable = true
+limit-results = 40
+use-boolean-and = true
+boost-title = 2
+boost-hierarchy = 2
+boost-paragraph = 1
+expand = true
+heading-split-level = 3
