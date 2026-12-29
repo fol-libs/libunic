@@ -1,0 +1,179 @@
+// Unicode 16.0.0 General Category, CCC, binary properties, numeric, and Script/Script_Extensions tests.
+
+fun gc_is(got: libunic::props::Gc, want: libunic::props::Gc): bol = {
+    return libunic::props::gc_code(got) == libunic::props::gc_code(want);
+};
+
+fun major_is(got: libunic::props::GcMajor, want: libunic::props::GcMajor): bol = {
+    when(got) {
+        is(libunic::props::GcMajor::Letter) {
+            when(want) { is(libunic::props::GcMajor::Letter) { return true; } * { return false; } };
+        }
+        is(libunic::props::GcMajor::Mark) {
+            when(want) { is(libunic::props::GcMajor::Mark) { return true; } * { return false; } };
+        }
+        is(libunic::props::GcMajor::Number) {
+            when(want) { is(libunic::props::GcMajor::Number) { return true; } * { return false; } };
+        }
+        is(libunic::props::GcMajor::Punctuation) {
+            when(want) { is(libunic::props::GcMajor::Punctuation) { return true; } * { return false; } };
+        }
+        is(libunic::props::GcMajor::Symbol) {
+            when(want) { is(libunic::props::GcMajor::Symbol) { return true; } * { return false; } };
+        }
+        is(libunic::props::GcMajor::Separator) {
+            when(want) { is(libunic::props::GcMajor::Separator) { return true; } * { return false; } };
+        }
+        is(libunic::props::GcMajor::Other) {
+            when(want) { is(libunic::props::GcMajor::Other) { return true; } * { return false; } };
+        }
+    };
+};
+
+fun opt_u8_is(v: opt[u8], want: u8): bol = {
+    when(v) {
+        on(x) { return x == want; }
+        * { return false; }
+    };
+};
+
+fun opt_u8_none(v: opt[u8]): bol = {
+    when(v) {
+        on(_x) { return false; }
+        * { return true; }
+    };
+};
+
+fun opt_gc_is(v: opt[libunic::props::Gc], want: libunic::props::Gc): bol = {
+    when(v) {
+        on(x) { return gc_is(x, want); }
+        * { return false; }
+    };
+};
+
+pro test_props(): int = {
+    var[mut] bad: int = 0;
+
+    // General Category across all 7 major classes, PUA planes 15-16, surrogates, and unassigned.
+    bad = bad + fail_if("Gc 'A' == Lu", gc_is(libunic::props::general_category(65), libunic::props::Gc::Lu));
+    bad = bad + fail_if("Gc 'z' == Ll", gc_is(libunic::props::general_category(122), libunic::props::Gc::Ll));
+    bad = bad + fail_if("Gc U+01C5 Dz == Lt", gc_is(libunic::props::general_category(453), libunic::props::Gc::Lt));
+    bad = bad + fail_if("Gc U+02B0 == Lm", gc_is(libunic::props::general_category(688), libunic::props::Gc::Lm));
+    bad = bad + fail_if("Gc U+4E2D Han == Lo", gc_is(libunic::props::general_category(20013), libunic::props::Gc::Lo));
+    bad = bad + fail_if("Gc U+0301 acute == Mn", gc_is(libunic::props::general_category(769), libunic::props::Gc::Mn));
+    bad = bad + fail_if("Gc U+0903 visarga == Mc", gc_is(libunic::props::general_category(2307), libunic::props::Gc::Mc));
+    bad = bad + fail_if("Gc U+20DD keycap == Me", gc_is(libunic::props::general_category(8413), libunic::props::Gc::Me));
+    bad = bad + fail_if("Gc '5' == Nd", gc_is(libunic::props::general_category(53), libunic::props::Gc::Nd));
+    bad = bad + fail_if("Gc U+0665 Arabic-Indic 5 == Nd", gc_is(libunic::props::general_category(1637), libunic::props::Gc::Nd));
+    bad = bad + fail_if("Gc U+2160 Roman I == Nl", gc_is(libunic::props::general_category(8544), libunic::props::Gc::Nl));
+    bad = bad + fail_if("Gc U+00B2 sup2 == No", gc_is(libunic::props::general_category(178), libunic::props::Gc::No));
+    bad = bad + fail_if("Gc '_' == Pc", gc_is(libunic::props::general_category(95), libunic::props::Gc::Pc));
+    bad = bad + fail_if("Gc '-' == Pd", gc_is(libunic::props::general_category(45), libunic::props::Gc::Pd));
+    bad = bad + fail_if("Gc '(' == Ps", gc_is(libunic::props::general_category(40), libunic::props::Gc::Ps));
+    bad = bad + fail_if("Gc ')' == Pe", gc_is(libunic::props::general_category(41), libunic::props::Gc::Pe));
+    bad = bad + fail_if("Gc U+201C == Pi", gc_is(libunic::props::general_category(8220), libunic::props::Gc::Pi));
+    bad = bad + fail_if("Gc U+201D == Pf", gc_is(libunic::props::general_category(8221), libunic::props::Gc::Pf));
+    bad = bad + fail_if("Gc '!' == Po", gc_is(libunic::props::general_category(33), libunic::props::Gc::Po));
+    bad = bad + fail_if("Gc '+' == Sm", gc_is(libunic::props::general_category(43), libunic::props::Gc::Sm));
+    bad = bad + fail_if("Gc U+20AC euro == Sc", gc_is(libunic::props::general_category(8364), libunic::props::Gc::Sc));
+    bad = bad + fail_if("Gc '^' == Sk", gc_is(libunic::props::general_category(94), libunic::props::Gc::Sk));
+    bad = bad + fail_if("Gc U+1F680 rocket == So", gc_is(libunic::props::general_category(128640), libunic::props::Gc::So));
+    bad = bad + fail_if("Gc ' ' == Zs", gc_is(libunic::props::general_category(32), libunic::props::Gc::Zs));
+    bad = bad + fail_if("Gc U+2028 == Zl", gc_is(libunic::props::general_category(8232), libunic::props::Gc::Zl));
+    bad = bad + fail_if("Gc U+2029 == Zp", gc_is(libunic::props::general_category(8233), libunic::props::Gc::Zp));
+    bad = bad + fail_if("Gc U+0000 == Cc", gc_is(libunic::props::general_category(0), libunic::props::Gc::Cc));
+    bad = bad + fail_if("Gc U+200D ZWJ == Cf", gc_is(libunic::props::general_category(8205), libunic::props::Gc::Cf));
+    bad = bad + fail_if("Gc U+D800 == Cs", gc_is(libunic::props::general_category(55296), libunic::props::Gc::Cs));
+    bad = bad + fail_if("Gc U+E000 == Co", gc_is(libunic::props::general_category(57344), libunic::props::Gc::Co));
+    bad = bad + fail_if("Gc U+F0000 PUA15 == Co", gc_is(libunic::props::general_category(983040), libunic::props::Gc::Co));
+    bad = bad + fail_if("Gc U+10EEEE Kitty == Co", gc_is(libunic::props::general_category(1109742), libunic::props::Gc::Co));
+    bad = bad + fail_if("Gc U+10FFFF nonchar == Cn", gc_is(libunic::props::general_category(1114111), libunic::props::Gc::Cn));
+    bad = bad + fail_if("Gc Plane 5 unassigned == Cn", gc_is(libunic::props::general_category(327680), libunic::props::Gc::Cn));
+    bad = bad + fail_if("major_category Lu == Letter", major_is(libunic::props::major_category(libunic::props::Gc::Lu), libunic::props::GcMajor::Letter));
+    bad = bad + fail_if("gc_from_name Uppercase_Letter", opt_gc_is(libunic::props::gc_from_name("Uppercase_Letter"), libunic::props::Gc::Lu));
+    bad = bad + fail_if("gc_from_name mn", opt_gc_is(libunic::props::gc_from_name("mn"), libunic::props::Gc::Mn));
+
+    // Canonical Combining Class.
+    bad = bad + fail_if("CCC 'A' == 0", libunic::props::combining_class(65) == 0);
+    bad = bad + fail_if("CCC U+0301 acute == 230", libunic::props::combining_class(769) == 230);
+    bad = bad + fail_if("CCC U+0327 cedilla == 202", libunic::props::combining_class(807) == 202);
+    bad = bad + fail_if("CCC U+094D virama == 9", libunic::props::combining_class(2381) == 9);
+    bad = bad + fail_if("CCC U+0345 iota sub == 240", libunic::props::combining_class(837) == 240);
+
+    // Binary properties & numeric values.
+    bad = bad + fail_if("White_Space U+00A0 & U+3000", libunic::props::is_white_space(160) and libunic::props::is_white_space(12288) and not libunic::props::is_white_space(8203));
+    bad = bad + fail_if("Horizontal_Space U+0009 & U+3000", libunic::props::is_horizontal_space(9) and libunic::props::is_horizontal_space(12288) and not libunic::props::is_horizontal_space(10));
+    bad = bad + fail_if("Default_Ignorable U+200B & U+200D & U+FE0F", libunic::props::is_default_ignorable(8203) and libunic::props::is_default_ignorable(8205) and libunic::props::is_default_ignorable(65039));
+    bad = bad + fail_if("XID_Start/Continue", libunic::props::is_xid_start(945) and libunic::props::is_xid_continue(769) and not libunic::props::is_xid_start(48));
+    bad = bad + fail_if("Pattern_Syntax & Pattern_White_Space", libunic::props::is_pattern_syntax(33) and libunic::props::is_pattern_white_space(8206));
+    bad = bad + fail_if("Hex_Digit ASCII & fullwidth", libunic::props::is_hex_digit(70) and libunic::props::is_hex_digit(65318) and not libunic::props::is_hex_digit(71));
+    bad = bad + fail_if("Soft_Dotted i/j", libunic::props::is_soft_dotted(105) and libunic::props::is_soft_dotted(106) and not libunic::props::is_soft_dotted(65));
+    bad = bad + fail_if("decimal_value ASCII & Devanagari 7", opt_u8_is(libunic::props::decimal_value(55), 7) and opt_u8_is(libunic::props::decimal_value(2413), 7));
+    bad = bad + fail_if("digit_value sup2 == 2, decimal_value sup2 == nil", opt_u8_is(libunic::props::digit_value(178), 2) and opt_u8_none(libunic::props::decimal_value(178)));
+
+    // POSIX & libregx match_prop compatibility.
+    bad = bad + fail_if("match_prop DIGIT", libunic::props::match_prop(libunic::props::PROP_DIGIT, 1637) and not libunic::props::match_prop(0 - libunic::props::PROP_DIGIT, 1637));
+    bad = bad + fail_if("match_prop WORD", libunic::props::match_prop(libunic::props::PROP_WORD, 95) and libunic::props::match_prop(libunic::props::PROP_WORD, 945) and libunic::props::match_prop(libunic::props::PROP_WORD, 769));
+    bad = bad + fail_if("match_prop PUNCT Unicode", libunic::props::match_prop(libunic::props::PROP_PUNCT, 161) and libunic::props::match_prop(libunic::props::PROP_PUNCT, 12290) and libunic::props::match_prop(libunic::props::PROP_PUNCT, 1548));
+    bad = bad + fail_if("match_prop MARK", libunic::props::match_prop(libunic::props::PROP_MARK, 769) and not libunic::props::match_prop(libunic::props::PROP_MARK, 65));
+
+    return bad;
+};
+
+pro test_scripts(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + fail_if("SCRIPT_COUNT == 171", libunic::script::SCRIPT_COUNT == 171);
+    bad = bad + fail_if("script_of 'A' == Latin", libunic::script::script_of(65) == libunic::script::SCRIPT_LATIN);
+    bad = bad + fail_if("script_of '0' == Common", libunic::script::script_of(48) == libunic::script::SCRIPT_COMMON);
+    bad = bad + fail_if("script_of U+0301 == Inherited", libunic::script::script_of(769) == libunic::script::SCRIPT_INHERITED);
+    bad = bad + fail_if("script_of U+03B1 == Greek", libunic::script::script_of(945) == libunic::script::SCRIPT_GREEK);
+    bad = bad + fail_if("script_of U+0410 == Cyrillic", libunic::script::script_of(1040) == libunic::script::SCRIPT_CYRILLIC);
+    bad = bad + fail_if("script_of U+0627 == Arabic", libunic::script::script_of(1575) == libunic::script::SCRIPT_ARABIC);
+    bad = bad + fail_if("script_of U+05D0 == Hebrew", libunic::script::script_of(1488) == libunic::script::SCRIPT_HEBREW);
+    bad = bad + fail_if("script_of U+0915 == Devanagari", libunic::script::script_of(2325) == libunic::script::SCRIPT_DEVANAGARI);
+    bad = bad + fail_if("script_of U+4E2D == Han", libunic::script::script_of(20013) == libunic::script::SCRIPT_HAN);
+    bad = bad + fail_if("script_of U+3042 == Hiragana", libunic::script::script_of(12354) == libunic::script::SCRIPT_HIRAGANA);
+    bad = bad + fail_if("script_of U+30A2 == Katakana", libunic::script::script_of(12450) == libunic::script::SCRIPT_KATAKANA);
+    bad = bad + fail_if("script_of U+AC00 == Hangul", libunic::script::script_of(44032) == libunic::script::SCRIPT_HANGUL);
+    bad = bad + fail_if("script_of unassigned Plane 5 == Unknown", libunic::script::script_of(327680) == libunic::script::SCRIPT_UNKNOWN);
+
+    // Unicode 16.0.0 newly added script: Garay (U+10D40..U+10D8F), RTL.
+    var garay_sc: u8 = libunic::script::script_of(68928);
+    bad = bad + fail_if("Unicode 16.0 Garay tag == Gara", libunic::script::script_tag(garay_sc) == "Gara");
+    bad = bad + fail_if("Unicode 16.0 Garay name == Garay", libunic::script::script_name(garay_sc) == "Garay");
+    bad = bad + fail_if("Unicode 16.0 Garay is RTL", libunic::script::is_rtl_script(garay_sc));
+
+    // Script_Extensions: U+3001 IDEOGRAPHIC COMMA (Bopo Hang Hani Hira Kana Yiii), U+0640 ARABIC TATWEEL (Adlm Arab Mand Mani Phlp Rohg Sogd Syrc).
+    bad = bad + fail_if("scx U+3001 has Han/Hira/Kana/Hang", libunic::script::has_script_extension(12289, libunic::script::SCRIPT_HAN) and libunic::script::has_script_extension(12289, libunic::script::SCRIPT_HIRAGANA) and libunic::script::has_script_extension(12289, libunic::script::SCRIPT_KATAKANA) and libunic::script::has_script_extension(12289, libunic::script::SCRIPT_HANGUL));
+    bad = bad + fail_if("scx U+3001 not Latin", not libunic::script::has_script_extension(12289, libunic::script::SCRIPT_LATIN));
+    var scx_vec: vec[u8] = libunic::script::script_extensions(12289);
+    bad = bad + fail_if("scx U+3001 count >= 5", .len(scx_vec) >= 5);
+    var scx_a: vec[u8] = libunic::script::script_extensions(65);
+    bad = bad + fail_if("scx 'A' == [Latin]", .len(scx_a) == 1 and scx_a[0] == libunic::script::SCRIPT_LATIN);
+
+    // Tag/name parsing and RTL/CJK classification across all 171 scripts.
+    bad = bad + fail_if("script_from_name Latn", opt_u8_is(libunic::script::script_from_name("Latn"), libunic::script::SCRIPT_LATIN));
+    bad = bad + fail_if("script_from_name Old_Hungarian", opt_u8_is(libunic::script::script_from_name("old hungarian"), libunic::script::script_of(68736)));
+    bad = bad + fail_if("script_from_name unknown == nil", opt_u8_none(libunic::script::script_from_name("NotAScript")));
+    bad = bad + fail_if("RTL Arabic/Hebrew, not Latin", libunic::script::is_rtl_script(libunic::script::SCRIPT_ARABIC) and libunic::script::is_rtl_script(libunic::script::SCRIPT_HEBREW) and not libunic::script::is_rtl_script(libunic::script::SCRIPT_LATIN));
+    bad = bad + fail_if("CJK Han/Hira/Kana/Hangul", libunic::script::is_cjk_script(libunic::script::SCRIPT_HAN) and libunic::script::is_cjk_script(libunic::script::SCRIPT_HIRAGANA) and libunic::script::is_cjk_script(libunic::script::SCRIPT_KATAKANA) and libunic::script::is_cjk_script(libunic::script::SCRIPT_HANGUL) and not libunic::script::is_cjk_script(libunic::script::SCRIPT_LATIN));
+
+    var[mut] sc_i: int = 0;
+    while (sc_i < libunic::script::SCRIPT_COUNT) {
+        var tag: str = libunic::script::script_tag(libunic::scalar::to_u8(sc_i));
+        var nm: str = libunic::script::script_name(libunic::scalar::to_u8(sc_i));
+        if (.len(tag) != 4 or .len(nm) == 0) { bad = bad + 1; };
+        sc_i = sc_i + 1;
+    };
+    return bad;
+};
+
+pro[exp] run_props_script(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_props();
+    bad = bad + test_scripts();
+    if (bad == 0) {
+        std::io::echo_str("ok   t_props_script (Unicode 16.0 Gc/CCC/props/numeric + all 171 scripts + scx)");
+    };
+    return bad;
+};

@@ -1,0 +1,114 @@
+// ASCII fast predicates and POSIX / libregx property matcher compatibility layer.
+
+con[exp] PROP_DIGIT: int = 1;
+con[exp] PROP_WORD: int = 2;
+con[exp] PROP_SPACE: int = 3;
+con[exp] PROP_HSPACE: int = 4;
+con[exp] PROP_ALPHA: int = 5;
+con[exp] PROP_UPPER: int = 6;
+con[exp] PROP_LOWER: int = 7;
+con[exp] PROP_ALNUM: int = 8;
+con[exp] PROP_PUNCT: int = 9;
+con[exp] PROP_CNTRL: int = 10;
+con[exp] PROP_GRAPH: int = 11;
+con[exp] PROP_PRINT: int = 12;
+con[exp] PROP_MARK: int = 13;
+
+fun[exp] is_ascii_digit(cp: u32): bol = {
+    return cp >= 48 and cp <= 57;
+};
+
+fun[exp] is_ascii_upper(cp: u32): bol = {
+    return cp >= 65 and cp <= 90;
+};
+
+fun[exp] is_ascii_lower(cp: u32): bol = {
+    return cp >= 97 and cp <= 122;
+};
+
+fun[exp] is_ascii_alpha(cp: u32): bol = {
+    return is_ascii_upper(cp) or is_ascii_lower(cp);
+};
+
+fun[exp] is_ascii_alnum(cp: u32): bol = {
+    return is_ascii_alpha(cp) or is_ascii_digit(cp);
+};
+
+fun[exp] is_ascii_word(cp: u32): bol = {
+    return is_ascii_alnum(cp) or cp == 95;
+};
+
+fun[exp] is_ascii_space(cp: u32): bol = {
+    return cp == 32 or (cp >= 9 and cp <= 13);
+};
+
+fun[exp] is_ascii_blank(cp: u32): bol = {
+    return cp == 32 or cp == 9;
+};
+
+fun[exp] is_ascii_xdigit(cp: u32): bol = {
+    return is_ascii_digit(cp) or (cp >= 65 and cp <= 70) or (cp >= 97 and cp <= 102);
+};
+
+fun[exp] is_ascii_cntrl(cp: u32): bol = {
+    return cp <= 31 or cp == 127;
+};
+
+fun[exp] is_ascii_graph(cp: u32): bol = {
+    return cp >= 33 and cp <= 126;
+};
+
+fun[exp] is_ascii_print(cp: u32): bol = {
+    return cp >= 32 and cp <= 126;
+};
+
+fun[exp] is_ascii_punct(cp: u32): bol = {
+    return is_ascii_graph(cp) and not is_ascii_alnum(cp);
+};
+
+fun[exp] is_unicode_digit(cp: u32): bol = {
+    if (cp < 128) { return is_ascii_digit(cp); };
+    return .bit_and(tables::props_packed(cp), 31) == 8;
+};
+
+fun[exp] is_unicode_alnum(cp: u32): bol = {
+    if (cp < 128) { return is_ascii_alnum(cp); };
+    return is_alphabetic(cp) or is_unicode_digit(cp);
+};
+
+fun[exp] is_unicode_graph(cp: u32): bol = {
+    if (cp < 128) { return is_ascii_graph(cp); };
+    if (not scalar::is_valid_scalar(cp)) { return false; };
+    var g: int = .bit_and(tables::props_packed(cp), 31);
+    return g != 25 and g != 27 and g != 29 and not is_white_space(cp);
+};
+
+fun[exp] is_unicode_print(cp: u32): bol = {
+    if (cp < 128) { return is_ascii_print(cp); };
+    return is_unicode_graph(cp) or is_horizontal_space(cp);
+};
+
+fun[exp] match_prop(prop_id: int, cp: u32): bol = {
+    var neg: bol = prop_id < 0;
+    var[mut] id: int = prop_id;
+    if (neg) { id = 0 - prop_id; };
+    var[mut] hit: bol = false;
+    when(id) {
+        case(PROP_DIGIT) { hit = is_unicode_digit(cp); }
+        case(PROP_WORD) { hit = is_word_char(cp); }
+        case(PROP_SPACE) { hit = is_white_space(cp); }
+        case(PROP_HSPACE) { hit = is_horizontal_space(cp); }
+        case(PROP_ALPHA) { hit = is_alphabetic(cp); }
+        case(PROP_UPPER) { hit = is_uppercase(cp); }
+        case(PROP_LOWER) { hit = is_lowercase(cp); }
+        case(PROP_ALNUM) { hit = is_unicode_alnum(cp); }
+        case(PROP_PUNCT) { hit = is_punctuation(cp); }
+        case(PROP_CNTRL) { hit = is_control(cp); }
+        case(PROP_GRAPH) { hit = is_unicode_graph(cp); }
+        case(PROP_PRINT) { hit = is_unicode_print(cp); }
+        case(PROP_MARK) { hit = is_mark(cp); }
+        * { hit = false; }
+    };
+    if (neg) { return not hit; };
+    return hit;
+};

@@ -1,0 +1,116 @@
+// UAX #24 Unicode 16.0.0 Script and Script_Extensions classification.
+
+use std: pkg = {"std"};
+use scalar: loc = {"../scalar"};
+use tables: loc = {"../tables"};
+
+con[exp] SCRIPT_COMMON: u8 = 0;
+con[exp] SCRIPT_INHERITED: u8 = 1;
+con[exp] SCRIPT_UNKNOWN: u8 = 2;
+con[exp] SCRIPT_LATIN: u8 = 3;
+con[exp] SCRIPT_GREEK: u8 = 4;
+con[exp] SCRIPT_CYRILLIC: u8 = 5;
+con[exp] SCRIPT_ARABIC: u8 = 6;
+con[exp] SCRIPT_HEBREW: u8 = 7;
+con[exp] SCRIPT_DEVANAGARI: u8 = 8;
+con[exp] SCRIPT_THAI: u8 = 9;
+con[exp] SCRIPT_HAN: u8 = 10;
+con[exp] SCRIPT_HIRAGANA: u8 = 11;
+con[exp] SCRIPT_KATAKANA: u8 = 12;
+con[exp] SCRIPT_HANGUL: u8 = 13;
+con[exp] SCRIPT_COUNT: int = 171;
+
+fun[exp] script_of(cp: u32): u8 = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) {
+        if ((c >= 65 and c <= 90) or (c >= 97 and c <= 122)) {
+            return SCRIPT_LATIN;
+        };
+        return SCRIPT_COMMON;
+    };
+    return tables::script_id_lookup(cp);
+};
+
+fun[exp] script_extensions(cp: u32): vec[u8] = {
+    var sid: int = tables::scx_set_lookup(cp);
+    var[mut] out: vec[u8] = {};
+    if (sid < 0) {
+        out.push(script_of(cp));
+        return out;
+    };
+    var s: int = tables::scx_set_start(sid);
+    var e: int = tables::scx_set_end(sid);
+    out.reserve(e - s);
+    var[mut] i: int = s;
+    while (i < e) {
+        out.push(tables::scx_pool_at(i));
+        i = i + 1;
+    };
+    return out;
+};
+
+fun[exp] has_script_extension(cp: u32, sc: u8): bol = {
+    var sid: int = tables::scx_set_lookup(cp);
+    if (sid < 0) {
+        return script_of(cp) == sc;
+    };
+    var s: int = tables::scx_set_start(sid);
+    var e: int = tables::scx_set_end(sid);
+    var[mut] i: int = s;
+    while (i < e) {
+        if (tables::scx_pool_at(i) == sc) { return true; };
+        i = i + 1;
+    };
+    return false;
+};
+
+fun[exp] script_tag(sc: u8): str = {
+    return tables::script_tag_at(.widen(sc));
+};
+
+fun[exp] script_name(sc: u8): str = {
+    return tables::script_name_at(.widen(sc));
+};
+
+fun norm_script_key(s: str): str = {
+    var raw: vec[u8] = .str_bytes(s);
+    var n: int = .len(raw);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var b: int = .widen(raw[i]);
+        if (b >= 65 and b <= 90) {
+            out.push(scalar::to_u8(b + 32));
+        } else if (b != 95 and b != 45 and b != 32) {
+            out.push(raw[i]);
+        };
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] script_from_name(name: str): opt[u8] = {
+    var target: str = norm_script_key(name);
+    if (.len(target) == 0) { return nil; };
+    if (target == "qaai") { return SCRIPT_INHERITED; };
+    var[mut] i: int = 0;
+    while (i < SCRIPT_COUNT) {
+        if (norm_script_key(tables::script_tag_at(i)) == target) {
+            return scalar::to_u8(i);
+        };
+        if (norm_script_key(tables::script_name_at(i)) == target) {
+            return scalar::to_u8(i);
+        };
+        i = i + 1;
+    };
+    return nil;
+};
+
+fun[exp] is_rtl_script(sc: u8): bol = {
+    return .bit_and(tables::script_flags_at(.widen(sc)), 1) != 0;
+};
+
+fun[exp] is_cjk_script(sc: u8): bol = {
+    return .bit_and(tables::script_flags_at(.widen(sc)), 2) != 0;
+};

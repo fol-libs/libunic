@@ -1,0 +1,240 @@
+// Context-sensitive Unicode SpecialCasing.txt rules (Final_Sigma, Lithuanian, Turkic).
+
+fun is_final_sigma(bytes[bor]: vec[u8], start: int, end_ex: int): bol = {
+    var[mut] p: int = start;
+    var[mut] saw_before: bol = false;
+    while (p > 0) {
+        var prev: utf8::Utf8Step = utf8::decode_prev(bytes, p);
+        if (prev.len <= 0) { break; };
+        p = p - prev.len;
+        if (props::is_cased(prev.cp)) {
+            saw_before = true;
+            break;
+        };
+        if (not props::is_case_ignorable(prev.cp)) {
+            break;
+        };
+    };
+    if (not saw_before) { return false; };
+
+    var n: int = .len(bytes);
+    var[mut] q: int = end_ex;
+    while (q < n) {
+        var nxt: utf8::Utf8Step = utf8::decode_at(bytes, q);
+        if (nxt.len <= 0) { break; };
+        q = q + nxt.len;
+        if (props::is_cased(nxt.cp)) {
+            return false;
+        };
+        if (not props::is_case_ignorable(nxt.cp)) {
+            break;
+        };
+    };
+    return true;
+};
+
+fun is_after_soft_dotted(bytes[bor]: vec[u8], start: int): bol = {
+    var[mut] p: int = start;
+    while (p > 0) {
+        var prev: utf8::Utf8Step = utf8::decode_prev(bytes, p);
+        if (prev.len <= 0) { return false; };
+        p = p - prev.len;
+        var cc: u8 = props::combining_class(prev.cp);
+        if (cc == 0 or cc == 230) {
+            return props::is_soft_dotted(prev.cp);
+        };
+    };
+    return false;
+};
+
+fun is_more_above(bytes[bor]: vec[u8], end_ex: int): bol = {
+    var n: int = .len(bytes);
+    var[mut] q: int = end_ex;
+    while (q < n) {
+        var nxt: utf8::Utf8Step = utf8::decode_at(bytes, q);
+        if (nxt.len <= 0) { return false; };
+        q = q + nxt.len;
+        var cc: u8 = props::combining_class(nxt.cp);
+        if (cc == 230) { return true; };
+        if (cc == 0) { return false; };
+    };
+    return false;
+};
+
+fun is_before_dot(bytes[bor]: vec[u8], end_ex: int): bol = {
+    var n: int = .len(bytes);
+    var[mut] q: int = end_ex;
+    while (q < n) {
+        var nxt: utf8::Utf8Step = utf8::decode_at(bytes, q);
+        if (nxt.len <= 0) { return false; };
+        q = q + nxt.len;
+        if (nxt.cp == 775) { return true; };
+        var cc: u8 = props::combining_class(nxt.cp);
+        if (cc == 0 or cc == 230) { return false; };
+    };
+    return false;
+};
+
+fun is_after_i(bytes[bor]: vec[u8], start: int): bol = {
+    var[mut] p: int = start;
+    while (p > 0) {
+        var prev: utf8::Utf8Step = utf8::decode_prev(bytes, p);
+        if (prev.len <= 0) { return false; };
+        p = p - prev.len;
+        if (prev.cp == 73) { return true; };
+        var cc: u8 = props::combining_class(prev.cp);
+        if (cc == 0 or cc == 230) { return false; };
+    };
+    return false;
+};
+
+fun lower_map_at(bytes[bor]: vec[u8], start: int, end_ex: int, cp: u32, loc: CaseLocale): CaseMap3 = {
+    if (cp == 931 and is_final_sigma(bytes, start, end_ex)) {
+        return map1(962);
+    };
+    when(loc) {
+        is(CaseLocale::Turkic) {
+            if (cp == 304) { return map1(105); };
+            if (cp == 775 and is_after_i(bytes, start)) { return map0(); };
+            if (cp == 73 and not is_before_dot(bytes, end_ex)) { return map1(305); };
+        }
+        is(CaseLocale::Lithuanian) {
+            if (cp == 204) { return map3(105, 775, 768); };
+            if (cp == 205) { return map3(105, 775, 769); };
+            if (cp == 296) { return map3(105, 775, 771); };
+            if (cp == 73 and is_more_above(bytes, end_ex)) { return map2(105, 775); };
+            if (cp == 74 and is_more_above(bytes, end_ex)) { return map2(106, 775); };
+            if (cp == 302 and is_more_above(bytes, end_ex)) { return map2(303, 775); };
+        }
+        is(CaseLocale::Default) {}
+    };
+    var idx: int = tables::spec_lo_find(cp);
+    if (idx >= 0) {
+        return exp_from_table(tables::SPEC_LO_VALS, idx);
+    };
+    return map1(to_lower_cp(cp));
+};
+
+fun upper_map_at(bytes[bor]: vec[u8], start: int, cp: u32, loc: CaseLocale): CaseMap3 = {
+    when(loc) {
+        is(CaseLocale::Turkic) {
+            if (cp == 105) { return map1(304); };
+        }
+        is(CaseLocale::Lithuanian) {
+            if (cp == 775 and is_after_soft_dotted(bytes, start)) { return map0(); };
+        }
+        is(CaseLocale::Default) {}
+    };
+    var idx: int = tables::spec_up_find(cp);
+    if (idx >= 0) {
+        return exp_from_table(tables::SPEC_UP_VALS, idx);
+    };
+    return map1(to_upper_cp(cp));
+};
+
+fun title_map_cp(cp: u32): CaseMap3 = {
+    var idx: int = tables::spec_ti_find(cp);
+    if (idx >= 0) {
+        return exp_from_table(tables::SPEC_TI_VALS, idx);
+    };
+    return map1(to_title_cp(cp));
+};
+
+pro[exp] to_lower_into(out[mut, bor]: vec[u8], bytes[bor]: vec[u8], loc: CaseLocale): non = {
+    var n: int = .len(bytes);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var step: utf8::Utf8Step = utf8::decode_at(bytes, pos);
+        var step_len: int = step.len;
+        var next_p: int = pos + step_len;
+        push_map3(out, lower_map_at(bytes, pos, next_p, step.cp, loc));
+        if (step_len <= 0) { pos = pos + 1; } else { pos = next_p; };
+    };
+    return;
+};
+
+pro[exp] to_upper_into(out[mut, bor]: vec[u8], bytes[bor]: vec[u8], loc: CaseLocale): non = {
+    var n: int = .len(bytes);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var step: utf8::Utf8Step = utf8::decode_at(bytes, pos);
+        var step_len: int = step.len;
+        push_map3(out, upper_map_at(bytes, pos, step.cp, loc));
+        if (step_len <= 0) { pos = pos + 1; } else { pos = pos + step_len; };
+    };
+    return;
+};
+
+fun map_lower_bytes(bytes[bor]: vec[u8], loc: CaseLocale): str = {
+    var n: int = .len(bytes);
+    var[mut] cps: vec[u32] = {};
+    cps.reserve(n);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var step: utf8::Utf8Step = utf8::decode_at(bytes, pos);
+        var step_len: int = step.len;
+        var next_p: int = pos + step_len;
+        var m: CaseMap3 = lower_map_at(bytes, pos, next_p, step.cp, loc);
+        var ml: int = .widen(m.len);
+        if (ml >= 1) { cps.push(m.c0); };
+        if (ml >= 2) { cps.push(m.c1); };
+        if (ml >= 3) { cps.push(m.c2); };
+        if (step_len <= 0) { pos = pos + 1; } else { pos = next_p; };
+    };
+    return utf8::encode_cps([bor]cps);
+};
+
+fun map_upper_bytes(bytes[bor]: vec[u8], loc: CaseLocale): str = {
+    var n: int = .len(bytes);
+    var[mut] cps: vec[u32] = {};
+    cps.reserve(n);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var step: utf8::Utf8Step = utf8::decode_at(bytes, pos);
+        var step_len: int = step.len;
+        var m: CaseMap3 = upper_map_at(bytes, pos, step.cp, loc);
+        var ml: int = .widen(m.len);
+        if (ml >= 1) { cps.push(m.c0); };
+        if (ml >= 2) { cps.push(m.c1); };
+        if (ml >= 3) { cps.push(m.c2); };
+        if (step_len <= 0) { pos = pos + 1; } else { pos = pos + step_len; };
+    };
+    return utf8::encode_cps([bor]cps);
+};
+
+fun map_title_bytes(bytes[bor]: vec[u8]): str = {
+    var n: int = .len(bytes);
+    var[mut] cps: vec[u32] = {};
+    cps.reserve(n);
+    var[mut] pos: int = 0;
+    var[mut] in_word: bol = false;
+    while (pos < n) {
+        var step: utf8::Utf8Step = utf8::decode_at(bytes, pos);
+        var step_len: int = step.len;
+        var next_p: int = pos + step_len;
+        var cp: u32 = step.cp;
+        if (props::is_cased(cp)) {
+            if (not in_word) {
+                var tm: CaseMap3 = title_map_cp(cp);
+                var ml: int = .widen(tm.len);
+                if (ml >= 1) { cps.push(tm.c0); };
+                if (ml >= 2) { cps.push(tm.c1); };
+                if (ml >= 3) { cps.push(tm.c2); };
+                in_word = true;
+            } else {
+                var lm: CaseMap3 = lower_map_at(bytes, pos, next_p, cp, CaseLocale::Default);
+                var ml: int = .widen(lm.len);
+                if (ml >= 1) { cps.push(lm.c0); };
+                if (ml >= 2) { cps.push(lm.c1); };
+                if (ml >= 3) { cps.push(lm.c2); };
+            };
+        } else {
+            cps.push(cp);
+            if (not props::is_case_ignorable(cp)) {
+                in_word = false;
+            };
+        };
+        if (step_len <= 0) { pos = pos + 1; } else { pos = next_p; };
+    };
+    return utf8::encode_cps([bor]cps);
+};

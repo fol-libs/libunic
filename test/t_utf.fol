@@ -407,9 +407,9 @@ pro test_utf16_utf32_bom_lsp(): int = {
     bad = bad + fail_if("lsp u16 -5 clamps to byte 0", libunic::utf16::utf16_offset_to_utf8([bor]line, -5) == 0);
 
     // Table indexing helper sanity.
-    bad = bad + fail_if("tables stage1 plane 0", libunic::tables::stage1_index(65) == 0 and libunic::tables::page_offset(65) == 65);
-    bad = bad + fail_if("tables stage1 plane 14", libunic::tables::stage1_index(917504) == 1024);
-    bad = bad + fail_if("tables stage1 plane 5 unassigned", libunic::tables::stage1_index(327680) == -1);
+    bad = bad + fail_if("tables compact_cp plane 0", libunic::tables::compact_cp(65) == 65);
+    bad = bad + fail_if("tables compact_cp plane 14", libunic::tables::compact_cp(917504) == 262144);
+    bad = bad + fail_if("tables compact_cp plane 5 unassigned", libunic::tables::compact_cp(327680) == -1);
     bad = bad + fail_if("tables pua plane 15/16", libunic::tables::is_pua_plane(983040) and libunic::tables::is_pua_plane(1114109) and not libunic::tables::is_pua_plane(1114110));
     bad = bad + fail_if("tables noncharacter", libunic::tables::is_noncharacter(65534) and libunic::tables::is_noncharacter(64976) and not libunic::tables::is_noncharacter(65));
 

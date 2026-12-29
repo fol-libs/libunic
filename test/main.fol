@@ -15,6 +15,8 @@ pro[] main(): int = {
     bad = bad + expect_true("libunic version", libunic::VERSION == "0.1.0");
     bad = bad + expect_true("unicode version", libunic::UNICODE_VERSION == "16.0.0");
     bad = bad + run_utf();
+    bad = bad + run_props_script();
+    bad = bad + run_case();
     std::io::echo_str("failures: " + std::fmt::int_to_str(bad));
     return bad;
 };

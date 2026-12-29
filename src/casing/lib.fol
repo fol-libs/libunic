@@ -1,0 +1,222 @@
+// Unicode 16.0.0 Simple & Full Case Folding and Case Mapping (Unicode Ch. 3.13).
+
+use std: pkg = {"std"};
+use scalar: loc = {"../scalar"};
+use utf8: loc = {"../utf8"};
+use tables: loc = {"../tables"};
+use props: loc = {"../props"};
+
+typ[exp] CaseLocale: ent = {
+    con Default;
+    con Turkic;
+    con Lithuanian;
+};
+
+typ[exp] CaseMap3: rec = {
+    len: u8,
+    c0: u32,
+    c1: u32,
+    c2: u32,
+};
+
+fun apply_delta(cp: u32, slot: int): u32 = {
+    var pid: int = tables::case_palette_id(cp);
+    if (pid == 0) { return cp; };
+    return scalar::to_u32(scalar::from_u32(cp) + tables::case_delta_at(pid, slot));
+};
+
+fun map1(c0: u32): CaseMap3 = {
+    return { len = 1, c0 = c0, c1 = 0, c2 = 0 };
+};
+
+fun map2(c0: u32, c1: u32): CaseMap3 = {
+    return { len = 2, c0 = c0, c1 = c1, c2 = 0 };
+};
+
+fun map3(c0: u32, c1: u32, c2: u32): CaseMap3 = {
+    return { len = 3, c0 = c0, c1 = c1, c2 = c2 };
+};
+
+fun map0(): CaseMap3 = {
+    return { len = 0, c0 = 0, c1 = 0, c2 = 0 };
+};
+
+fun exp_from_table(vals: str, idx: int): CaseMap3 = {
+    return {
+        len = tables::case_exp_len(vals, idx),
+        c0 = tables::case_exp_cp(vals, idx, 0),
+        c1 = tables::case_exp_cp(vals, idx, 1),
+        c2 = tables::case_exp_cp(vals, idx, 2),
+    };
+};
+
+pro push_map3(out[mut, bor]: vec[u8], m: CaseMap3): non = {
+    var n: int = .widen(m.len);
+    if (n >= 1) { utf8::push_cp(out, m.c0); };
+    if (n >= 2) { utf8::push_cp(out, m.c1); };
+    if (n >= 3) { utf8::push_cp(out, m.c2); };
+    return;
+};
+
+fun[exp] to_lower_cp(cp: u32): u32 = {
+    if (cp < 128) {
+        if (cp >= 65 and cp <= 90) { return cp + 32; };
+        return cp;
+    };
+    return apply_delta(cp, 0);
+};
+
+fun[exp] to_upper_cp(cp: u32): u32 = {
+    if (cp < 128) {
+        if (cp >= 97 and cp <= 122) { return cp - 32; };
+        return cp;
+    };
+    return apply_delta(cp, 1);
+};
+
+fun[exp] to_title_cp(cp: u32): u32 = {
+    if (cp < 128) {
+        if (cp >= 97 and cp <= 122) { return cp - 32; };
+        return cp;
+    };
+    return apply_delta(cp, 2);
+};
+
+fun[exp] fold_simple(cp: u32): u32 = {
+    if (cp < 128) {
+        if (cp >= 65 and cp <= 90) { return cp + 32; };
+        return cp;
+    };
+    return apply_delta(cp, 3);
+};
+
+fun[exp] fold_simple_turkic(cp: u32): u32 = {
+    if (cp == 73) { return 305; };
+    if (cp == 304) { return 105; };
+    return fold_simple(cp);
+};
+
+fun[exp] fold_full(cp: u32): CaseMap3 = {
+    if (cp < 128) {
+        if (cp >= 65 and cp <= 90) { return map1(cp + 32); };
+        return map1(cp);
+    };
+    var idx: int = tables::fold_full_find(cp);
+    if (idx >= 0) {
+        return exp_from_table(tables::FOLD_FULL_VALS, idx);
+    };
+    return map1(fold_simple(cp));
+};
+
+fun[exp] fold_full_turkic(cp: u32): CaseMap3 = {
+    if (cp == 73) { return map1(305); };
+    if (cp == 304) { return map1(105); };
+    return fold_full(cp);
+};
+
+pro[exp] fold_into(out[mut, bor]: vec[u8], bytes[bor]: vec[u8]): non = {
+    var n: int = .len(bytes);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var b0: int = .widen(bytes[pos]);
+        if (b0 < 128) {
+            if (b0 >= 65 and b0 <= 90) {
+                out.push(scalar::to_u8(b0 + 32));
+            } else {
+                out.push(bytes[pos]);
+            };
+            pos = pos + 1;
+        } else {
+            var step: utf8::Utf8Step = utf8::decode_at(bytes, pos);
+            push_map3(out, fold_full(step.cp));
+            if (step.len <= 0) { pos = pos + 1; } else { pos = pos + step.len; };
+        };
+    };
+    return;
+};
+
+fun[exp] fold_str(text: str): str = {
+    var raw: vec[u8] = .str_bytes(text);
+    var n: int = .len(raw);
+    var[mut] cps: vec[u32] = {};
+    cps.reserve(n);
+    var[mut] pos: int = 0;
+    while (pos < n) {
+        var b0: int = .widen(raw[pos]);
+        if (b0 < 128) {
+            if (b0 >= 65 and b0 <= 90) {
+                cps.push(scalar::to_u32(b0 + 32));
+            } else {
+                cps.push(scalar::to_u32(b0));
+            };
+            pos = pos + 1;
+        } else {
+            var step: utf8::Utf8Step = utf8::decode_at([bor]raw, pos);
+            var m: CaseMap3 = fold_full(step.cp);
+            var ml: int = .widen(m.len);
+            if (ml >= 1) { cps.push(m.c0); };
+            if (ml >= 2) { cps.push(m.c1); };
+            if (ml >= 3) { cps.push(m.c2); };
+            if (step.len <= 0) { pos = pos + 1; } else { pos = pos + step.len; };
+        };
+    };
+    return utf8::encode_cps([bor]cps);
+};
+
+fun[exp] to_lower_locale(text: str, loc: CaseLocale): str = {
+    var raw: vec[u8] = .str_bytes(text);
+    return map_lower_bytes([bor]raw, loc);
+};
+
+fun[exp] to_upper_locale(text: str, loc: CaseLocale): str = {
+    var raw: vec[u8] = .str_bytes(text);
+    return map_upper_bytes([bor]raw, loc);
+};
+
+fun[exp] to_lower(text: str): str = {
+    return to_lower_locale(text, CaseLocale::Default);
+};
+
+fun[exp] to_upper(text: str): str = {
+    return to_upper_locale(text, CaseLocale::Default);
+};
+
+fun[exp] to_title(text: str): str = {
+    var raw: vec[u8] = .str_bytes(text);
+    return map_title_bytes([bor]raw);
+};
+
+fun[exp] eq_ignore_case(a: str, b: str): bol = {
+    if (a == b) { return true; };
+    return fold_str(a) == fold_str(b);
+};
+
+fun[exp] eq_ignore_case_simple(a: str, b: str): bol = {
+    if (a == b) { return true; };
+    var ba: vec[u8] = .str_bytes(a);
+    var bb: vec[u8] = .str_bytes(b);
+    var na: int = .len(ba);
+    var nb: int = .len(bb);
+    var[mut] pa: int = 0;
+    var[mut] pb: int = 0;
+    while (pa < na and pb < nb) {
+        var sa: utf8::Utf8Step = utf8::decode_at([bor]ba, pa);
+        var sb: utf8::Utf8Step = utf8::decode_at([bor]bb, pb);
+        if (fold_simple(sa.cp) != fold_simple(sb.cp)) { return false; };
+        if (sa.len <= 0) { pa = pa + 1; } else { pa = pa + sa.len; };
+        if (sb.len <= 0) { pb = pb + 1; } else { pb = pb + sb.len; };
+    };
+    return pa == na and pb == nb;
+};
+
+fun[exp] cp_eq_ignore_case(a: u32, b: u32, unicode: bol): bol = {
+    if (a == b) { return true; };
+    if (not unicode) {
+        var[mut] fa: u32 = a;
+        var[mut] fb: u32 = b;
+        if (fa >= 65 and fa <= 90) { fa = fa + 32; };
+        if (fb >= 65 and fb <= 90) { fb = fb + 32; };
+        return fa == fb;
+    };
+    return fold_simple(a) == fold_simple(b);
+};

@@ -6,6 +6,9 @@ use[exp] tables: loc = {"tables"};
 use[exp] utf8: loc = {"utf8"};
 use[exp] utf16: loc = {"utf16"};
 use[exp] utf32: loc = {"utf32"};
+use[exp] props: loc = {"props"};
+use[exp] script: loc = {"script"};
+use[exp] casing: loc = {"casing"};
 
 con[exp] VERSION: str = "0.1.0";
 con[exp] UNICODE_VERSION: str = "16.0.0";

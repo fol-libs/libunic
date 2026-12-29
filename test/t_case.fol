@@ -1,0 +1,93 @@
+// Unicode 16.0.0 CaseFolding.txt and SpecialCasing.txt verification tests.
+
+pro test_case_folding_and_mapping(): int = {
+    var[mut] bad: int = 0;
+
+    // Simple CaseFolding (C + S) & Turkic (T).
+    bad = bad + fail_if("fold_simple 'A' -> 'a'", libunic::casing::fold_simple(65) == 97);
+    bad = bad + fail_if("fold_simple Kelvin U+212A -> 'k'", libunic::casing::fold_simple(8490) == 107);
+    bad = bad + fail_if("fold_simple Long S U+017F -> 's'", libunic::casing::fold_simple(383) == 115);
+    bad = bad + fail_if("fold_simple final sigma U+03C2 -> U+03C3", libunic::casing::fold_simple(962) == 963);
+    bad = bad + fail_if("fold_simple capital sharp s U+1E9E -> U+00DF", libunic::casing::fold_simple(7838) == 223);
+    bad = bad + fail_if("fold_simple_turkic 'I' -> U+0131", libunic::casing::fold_simple_turkic(73) == 305);
+    bad = bad + fail_if("fold_simple_turkic U+0130 -> 'i'", libunic::casing::fold_simple_turkic(304) == 105);
+
+    // Full CaseFolding (C + F): sharp s, capital sharp s, ligatures, Greek ypogegrammeni.
+    var ff_ss: libunic::casing::CaseMap3 = libunic::casing::fold_full(223);
+    bad = bad + fail_if("fold_full 'ß' -> 'ss'", ff_ss.len == 2 and ff_ss.c0 == 115 and ff_ss.c1 == 115);
+    var ff_cap_ss: libunic::casing::CaseMap3 = libunic::casing::fold_full(7838);
+    bad = bad + fail_if("fold_full 'ẞ' -> 'ss'", ff_cap_ss.len == 2 and ff_cap_ss.c0 == 115 and ff_cap_ss.c1 == 115);
+    var ff_ffi: libunic::casing::CaseMap3 = libunic::casing::fold_full(64259);
+    bad = bad + fail_if("fold_full U+FB03 'ﬃ' -> 'ffi'", ff_ffi.len == 3 and ff_ffi.c0 == 102 and ff_ffi.c1 == 102 and ff_ffi.c2 == 105);
+    var ff_tr: libunic::casing::CaseMap3 = libunic::casing::fold_full_turkic(73);
+    bad = bad + fail_if("fold_full_turkic 'I' -> U+0131", ff_tr.len == 1 and ff_tr.c0 == 305);
+
+    // Full case-folding string equivalence & idempotency.
+    bad = bad + fail_if("eq_ignore_case Straße == STRASSE", libunic::casing::eq_ignore_case("Straße", "STRASSE"));
+    bad = bad + fail_if("eq_ignore_case STRAẞE == strasse", libunic::casing::eq_ignore_case("STRAẞE", "strasse"));
+    bad = bad + fail_if("eq_ignore_case ΟΔΥΣΣΕΥΣ == οδυσσευς", libunic::casing::eq_ignore_case("ΟΔΥΣΣΕΥΣ", "οδυσσευς"));
+    bad = bad + fail_if("eq_ignore_case_simple ASCII & Kelvin", libunic::casing::eq_ignore_case_simple("Kelvin", "kelvin"));
+    bad = bad + fail_if("cp_eq_ignore_case unicode & ascii", libunic::casing::cp_eq_ignore_case(8490, 107, true) and not libunic::casing::cp_eq_ignore_case(8490, 107, false));
+
+    var folded1: str = libunic::casing::fold_str("Straße ΟΔΥΣΣΕΥΣ ﬃ İ");
+    var folded2: str = libunic::casing::fold_str(folded1);
+    bad = bad + fail_if("fold_str idempotent", folded1 == folded2);
+
+    // Greek Final_Sigma (Unicode Ch. 3.13 Table 3-17).
+    bad = bad + fail_if("to_lower ΟΔΥΣΣΕΥΣ -> οδυσσευς", libunic::casing::to_lower("ΟΔΥΣΣΕΥΣ") == "οδυσσευς");
+    bad = bad + fail_if("to_lower Σ -> σ (isolated)", libunic::casing::to_lower("Σ") == "σ");
+    bad = bad + fail_if("to_lower ΑΣ -> ας (word-final)", libunic::casing::to_lower("ΑΣ") == "ας");
+    bad = bad + fail_if("to_lower ΑΣΑ -> ασα (medial)", libunic::casing::to_lower("ΑΣΑ") == "ασα");
+    bad = bad + fail_if("to_lower ΑΣ' -> ας' (case-ignorable after)", libunic::casing::to_lower("ΑΣ'") == "ας'");
+    bad = bad + fail_if("to_lower ΑΣ'Α -> ασ'α (cased after ignorable)", libunic::casing::to_lower("ΑΣ'Α") == "ασ'α");
+    bad = bad + fail_if("to_lower Α'Σ -> α'ς (ignorable between cased and sigma)", libunic::casing::to_lower("Α'Σ") == "α'ς");
+    bad = bad + fail_if("to_lower ʰΣ -> ʰς (Cased & Case_Ignorable before)", libunic::casing::to_lower("ʰΣ") == "ʰς");
+    bad = bad + fail_if("to_lower ΑΣʰ -> ασʰ (Cased & Case_Ignorable after)", libunic::casing::to_lower("ΑΣʰ") == "ασʰ");
+
+    // Unconditional SpecialCasing uppercase & titlecase.
+    bad = bad + fail_if("to_upper Straße -> STRASSE", libunic::casing::to_upper("Straße") == "STRASSE");
+    bad = bad + fail_if("to_upper ﬃ -> FFI", libunic::casing::to_upper("ﬃ") == "FFI");
+    bad = bad + fail_if("to_lower U+0130 default -> i + U+0307", libunic::casing::to_lower("İ") == "i" + libunic::utf8::encode_cp(775));
+    bad = bad + fail_if("to_title 'hello don't' -> 'Hello Don't'", libunic::casing::to_title("hello don't") == "Hello Don't");
+    bad = bad + fail_if("to_title 'ﬃle' -> 'Ffile'", libunic::casing::to_title("ﬃle") == "Ffile");
+    bad = bad + fail_if("to_title 'ΟΔΥΣΣΕΥΣ' -> 'Οδυσσευς'", libunic::casing::to_title("ΟΔΥΣΣΕΥΣ") == "Οδυσσευς");
+
+    // Turkic locale SpecialCasing (I -> ı, İ -> i, i -> İ, I+U+0307 -> i).
+    bad = bad + fail_if("turkic lower I -> ı", libunic::casing::to_lower_locale("I", libunic::casing::CaseLocale::Turkic) == "ı");
+    bad = bad + fail_if("turkic lower İ -> i", libunic::casing::to_lower_locale("İ", libunic::casing::CaseLocale::Turkic) == "i");
+    bad = bad + fail_if("turkic lower I+U+0307 -> i", libunic::casing::to_lower_locale("I" + libunic::utf8::encode_cp(775), libunic::casing::CaseLocale::Turkic) == "i");
+    bad = bad + fail_if("turkic upper i -> İ", libunic::casing::to_upper_locale("i", libunic::casing::CaseLocale::Turkic) == "İ");
+    bad = bad + fail_if("turkic upper ı -> I", libunic::casing::to_upper_locale("ı", libunic::casing::CaseLocale::Turkic) == "I");
+
+    // Lithuanian locale SpecialCasing (More_Above & After_Soft_Dotted).
+    var acute: str = libunic::utf8::encode_cp(769);
+    var dot: str = libunic::utf8::encode_cp(775);
+    var grave: str = libunic::utf8::encode_cp(768);
+    bad = bad + fail_if("lithuanian lower I+acute -> i+dot+acute", libunic::casing::to_lower_locale("I" + acute, libunic::casing::CaseLocale::Lithuanian) == "i" + dot + acute);
+    bad = bad + fail_if("lithuanian lower Ì -> i+dot+grave", libunic::casing::to_lower_locale("Ì", libunic::casing::CaseLocale::Lithuanian) == "i" + dot + grave);
+    bad = bad + fail_if("lithuanian upper i+dot+acute -> I+acute", libunic::casing::to_upper_locale("i" + dot + acute, libunic::casing::CaseLocale::Lithuanian) == "I" + acute);
+
+    // Zero-alloc buffer writers (`fold_into`, `to_lower_into`, `to_upper_into`).
+    var[mut] out: vec[u8] = {};
+    var src: vec[u8] = .str_bytes("Straße");
+    libunic::casing::fold_into([mut, bor]out, [bor]src);
+    bad = bad + fail_if("fold_into Straße -> strasse", .str_from_bytes(out) == "strasse");
+    out.clear();
+    libunic::casing::to_upper_into([mut, bor]out, [bor]src, libunic::casing::CaseLocale::Default);
+    bad = bad + fail_if("to_upper_into Straße -> STRASSE", .str_from_bytes(out) == "STRASSE");
+    out.clear();
+    var gsrc: vec[u8] = .str_bytes("ΟΔΥΣΣΕΥΣ");
+    libunic::casing::to_lower_into([mut, bor]out, [bor]gsrc, libunic::casing::CaseLocale::Default);
+    bad = bad + fail_if("to_lower_into ΟΔΥΣΣΕΥΣ -> οδυσσευς", .str_from_bytes(out) == "οδυσσευς");
+
+    return bad;
+};
+
+pro[exp] run_case(): int = {
+    var[mut] bad: int = 0;
+    bad = bad + test_case_folding_and_mapping();
+    if (bad == 0) {
+        std::io::echo_str("ok   t_case (CaseFolding C/S/F/T + SpecialCasing Greek/German/Turkic/Lithuanian)");
+    };
+    return bad;
+};

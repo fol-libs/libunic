@@ -1,25 +1,20 @@
-// Shared indexing and bit-unpacking helpers for generated Unicode 16.0.0 lookup tables.
+// Shared Base91 decoding, 3-stage trie indexing, and binary search helpers for Unicode 16.0.0 tables.
 
+use std: pkg = {"std"};
 use scalar: loc = {"../scalar"};
 
 con[exp] UNICODE_VERSION: str = "16.0.0";
-con[exp] STAGE1_PAGES: int = 1280;
-con[exp] PAGE_SIZE: int = 256;
 
-// Map codepoint to compact stage-1 page index (Planes 0..3 -> 0..1023, Plane 14 -> 1024..1279), or -1.
-fun[exp] stage1_index(cp: u32): int = {
+// Map codepoint in Planes 0..3 (0..0x3FFFF) or Plane 14 (0xE0000..0xEFFFF) into compact 0..327679 space, or -1.
+fun[exp] compact_cp(cp: u32): int = {
     var c: int = scalar::from_u32(cp);
     if (c < 262144) {
-        return .ushr(c, 8);
+        return c;
     };
     if (c >= 917504 and c < 983040) {
-        return 1024 + .ushr(c - 917504, 8);
+        return 262144 + (c - 917504);
     };
     return -1;
-};
-
-fun[exp] page_offset(cp: u32): int = {
-    return .bit_and(scalar::from_u32(cp), 255);
 };
 
 fun[exp] is_pua_plane(cp: u32): bol = {
@@ -34,17 +29,123 @@ fun[exp] is_noncharacter(cp: u32): bol = {
     return low16 == 65534 or low16 == 65535;
 };
 
-// Unpack lower 21-bit start codepoint from a packed (lo | hi<<21 | val<<42) range entry.
-fun[exp] range_lo(entry: int): int = {
-    return .bit_and(entry, 2097151);
+// Decode 1-byte Base91 digit (alphabet ASCII 35..126 excluding 92 '\').
+fun[exp] b91_1(s: str, pos: int): int = {
+    var b: int = .str_byte(s, pos);
+    if (b > 92) { return b - 36; };
+    return b - 35;
 };
 
-// Unpack inclusive 21-bit end codepoint from a packed (lo | hi<<21 | val<<42) range entry.
-fun[exp] range_hi(entry: int): int = {
-    return .bit_and(.ushr(entry, 21), 2097151);
+// Decode 2-byte big-endian Base91 unsigned integer (0..8280).
+fun[exp] b91_2(s: str, pos: int): int = {
+    return (b91_1(s, pos) * 91) + b91_1(s, pos + 1);
 };
 
-// Unpack payload value from a packed (lo | hi<<21 | val<<42) range entry.
-fun[exp] range_val(entry: int): int = {
-    return .ushr(entry, 42);
+// Decode 3-byte big-endian Base91 unsigned integer (0..753570).
+fun[exp] b91_3(s: str, pos: int): int = {
+    return (b91_2(s, pos) * 91) + b91_1(s, pos + 2);
+};
+
+// Decode 4-byte big-endian Base91 unsigned integer (0..68574960).
+fun[exp] b91_4(s: str, pos: int): int = {
+    return (b91_3(s, pos) * 91) + b91_1(s, pos + 3);
+};
+
+// Look up a 1-byte Base91 value from a 3-stage trie (512-cp superblocks -> 32-cp blocks -> 1-byte leaves).
+fun[exp] trie3_get1(s1: str, s2: str, s3: str, c_compact: int): int = {
+    var sb: int = .ushr(c_compact, 9);
+    var sb_id: int = b91_2(s1, sb * 2);
+    var blk: int = .bit_and(.ushr(c_compact, 5), 15);
+    var blk_id: int = b91_2(s2, ((sb_id * 16) + blk) * 2);
+    var off: int = .bit_and(c_compact, 31);
+    return b91_1(s3, (blk_id * 32) + off);
+};
+
+// Look up a 2-byte Base91 value from a 3-stage trie (512-cp superblocks -> 32-cp blocks -> 2-byte leaves).
+fun[exp] trie3_get2(s1: str, s2: str, s3: str, c_compact: int): int = {
+    var sb: int = .ushr(c_compact, 9);
+    var sb_id: int = b91_2(s1, sb * 2);
+    var blk: int = .bit_and(.ushr(c_compact, 5), 15);
+    var blk_id: int = b91_2(s2, ((sb_id * 16) + blk) * 2);
+    var off: int = .bit_and(c_compact, 31);
+    return b91_2(s3, ((blk_id * 32) + off) * 2);
+};
+
+// Binary search sorted 10-byte Base91 range entries (lo:4, hi:4, val:2), returning val or -1.
+fun[exp] range10_find(table: str, count: int, cp: u32): int = {
+    var c: int = scalar::from_u32(cp);
+    var[mut] lo: int = 0;
+    var[mut] hi: int = count - 1;
+    while (lo <= hi) {
+        var mid: int = lo + ((hi - lo) / 2);
+        var base: int = mid * 10;
+        var rlo: int = b91_4(table, base);
+        if (c < rlo) {
+            hi = mid - 1;
+        } else {
+            var rhi: int = b91_4(table, base + 4);
+            if (c > rhi) {
+                lo = mid + 1;
+            } else {
+                return b91_2(table, base + 8);
+            };
+        };
+    };
+    return -1;
+};
+
+// Binary search sorted 10-byte Base91 step-1 range entries (lo:4, hi:4, base_val:2), returning base_val + (cp - lo) or -1.
+fun[exp] range10_step_find(table: str, count: int, cp: u32): int = {
+    var c: int = scalar::from_u32(cp);
+    var[mut] lo: int = 0;
+    var[mut] hi: int = count - 1;
+    while (lo <= hi) {
+        var mid: int = lo + ((hi - lo) / 2);
+        var base: int = mid * 10;
+        var rlo: int = b91_4(table, base);
+        if (c < rlo) {
+            hi = mid - 1;
+        } else {
+            var rhi: int = b91_4(table, base + 4);
+            if (c > rhi) {
+                lo = mid + 1;
+            } else {
+                return b91_2(table, base + 8) + (c - rlo);
+            };
+        };
+    };
+    return -1;
+};
+
+// Binary search sorted 4-byte Base91 codepoint key table, returning index or -1.
+fun[exp] key4_find(table: str, count: int, cp: u32): int = {
+    var c: int = scalar::from_u32(cp);
+    var[mut] lo: int = 0;
+    var[mut] hi: int = count - 1;
+    while (lo <= hi) {
+        var mid: int = lo + ((hi - lo) / 2);
+        var k: int = b91_4(table, mid * 4);
+        if (c < k) {
+            hi = mid - 1;
+        } else if (c > k) {
+            lo = mid + 1;
+        } else {
+            return mid;
+        };
+    };
+    return -1;
+};
+
+// Extract ASCII substring [start, end_ex) from a static packed string table.
+fun[exp] str_slice(s: str, start: int, end_ex: int): str = {
+    var[mut] out: vec[u8] = {};
+    var n: int = end_ex - start;
+    if (n <= 0) { return ""; };
+    out.reserve(n);
+    var[mut] i: int = start;
+    while (i < end_ex) {
+        out.push(scalar::to_u8(.str_byte(s, i)));
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
 };

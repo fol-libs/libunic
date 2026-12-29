@@ -1,0 +1,394 @@
+// Unicode 16.0.0 General Category, Canonical Combining Class, binary properties, and numeric values.
+
+use std: pkg = {"std"};
+use scalar: loc = {"../scalar"};
+use tables: loc = {"../tables"};
+
+typ[exp] Gc: ent = {
+    con Lu;
+    con Ll;
+    con Lt;
+    con Lm;
+    con Lo;
+    con Mn;
+    con Mc;
+    con Me;
+    con Nd;
+    con Nl;
+    con No;
+    con Pc;
+    con Pd;
+    con Ps;
+    con Pe;
+    con Pi;
+    con Pf;
+    con Po;
+    con Sm;
+    con Sc;
+    con Sk;
+    con So;
+    con Zs;
+    con Zl;
+    con Zp;
+    con Cc;
+    con Cf;
+    con Cs;
+    con Co;
+    con Cn;
+};
+
+typ[exp] GcMajor: ent = {
+    con Letter;
+    con Mark;
+    con Number;
+    con Punctuation;
+    con Symbol;
+    con Separator;
+    con Other;
+};
+
+fun gc_from_id(id: int): Gc = {
+    when(id) {
+        case(0) { return Gc::Lu; }
+        case(1) { return Gc::Ll; }
+        case(2) { return Gc::Lt; }
+        case(3) { return Gc::Lm; }
+        case(4) { return Gc::Lo; }
+        case(5) { return Gc::Mn; }
+        case(6) { return Gc::Mc; }
+        case(7) { return Gc::Me; }
+        case(8) { return Gc::Nd; }
+        case(9) { return Gc::Nl; }
+        case(10) { return Gc::No; }
+        case(11) { return Gc::Pc; }
+        case(12) { return Gc::Pd; }
+        case(13) { return Gc::Ps; }
+        case(14) { return Gc::Pe; }
+        case(15) { return Gc::Pi; }
+        case(16) { return Gc::Pf; }
+        case(17) { return Gc::Po; }
+        case(18) { return Gc::Sm; }
+        case(19) { return Gc::Sc; }
+        case(20) { return Gc::Sk; }
+        case(21) { return Gc::So; }
+        case(22) { return Gc::Zs; }
+        case(23) { return Gc::Zl; }
+        case(24) { return Gc::Zp; }
+        case(25) { return Gc::Cc; }
+        case(26) { return Gc::Cf; }
+        case(27) { return Gc::Cs; }
+        case(28) { return Gc::Co; }
+        * { return Gc::Cn; }
+    };
+};
+
+fun[exp] general_category(cp: u32): Gc = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) {
+        if (c >= 97 and c <= 122) { return Gc::Ll; };
+        if (c >= 65 and c <= 90) { return Gc::Lu; };
+        if (c >= 48 and c <= 57) { return Gc::Nd; };
+        if (c == 32) { return Gc::Zs; };
+        if (c < 32 or c == 127) { return Gc::Cc; };
+    };
+    var packed: int = tables::props_packed(cp);
+    return gc_from_id(.bit_and(packed, 31));
+};
+
+fun[exp] major_category(gc: Gc): GcMajor = {
+    when(gc) {
+        is(Gc::Lu) { return GcMajor::Letter; }
+        is(Gc::Ll) { return GcMajor::Letter; }
+        is(Gc::Lt) { return GcMajor::Letter; }
+        is(Gc::Lm) { return GcMajor::Letter; }
+        is(Gc::Lo) { return GcMajor::Letter; }
+        is(Gc::Mn) { return GcMajor::Mark; }
+        is(Gc::Mc) { return GcMajor::Mark; }
+        is(Gc::Me) { return GcMajor::Mark; }
+        is(Gc::Nd) { return GcMajor::Number; }
+        is(Gc::Nl) { return GcMajor::Number; }
+        is(Gc::No) { return GcMajor::Number; }
+        is(Gc::Pc) { return GcMajor::Punctuation; }
+        is(Gc::Pd) { return GcMajor::Punctuation; }
+        is(Gc::Ps) { return GcMajor::Punctuation; }
+        is(Gc::Pe) { return GcMajor::Punctuation; }
+        is(Gc::Pi) { return GcMajor::Punctuation; }
+        is(Gc::Pf) { return GcMajor::Punctuation; }
+        is(Gc::Po) { return GcMajor::Punctuation; }
+        is(Gc::Sm) { return GcMajor::Symbol; }
+        is(Gc::Sc) { return GcMajor::Symbol; }
+        is(Gc::Sk) { return GcMajor::Symbol; }
+        is(Gc::So) { return GcMajor::Symbol; }
+        is(Gc::Zs) { return GcMajor::Separator; }
+        is(Gc::Zl) { return GcMajor::Separator; }
+        is(Gc::Zp) { return GcMajor::Separator; }
+        * { return GcMajor::Other; }
+    };
+};
+
+fun[exp] gc_code(gc: Gc): str = {
+    when(gc) {
+        is(Gc::Lu) { return "Lu"; }
+        is(Gc::Ll) { return "Ll"; }
+        is(Gc::Lt) { return "Lt"; }
+        is(Gc::Lm) { return "Lm"; }
+        is(Gc::Lo) { return "Lo"; }
+        is(Gc::Mn) { return "Mn"; }
+        is(Gc::Mc) { return "Mc"; }
+        is(Gc::Me) { return "Me"; }
+        is(Gc::Nd) { return "Nd"; }
+        is(Gc::Nl) { return "Nl"; }
+        is(Gc::No) { return "No"; }
+        is(Gc::Pc) { return "Pc"; }
+        is(Gc::Pd) { return "Pd"; }
+        is(Gc::Ps) { return "Ps"; }
+        is(Gc::Pe) { return "Pe"; }
+        is(Gc::Pi) { return "Pi"; }
+        is(Gc::Pf) { return "Pf"; }
+        is(Gc::Po) { return "Po"; }
+        is(Gc::Sm) { return "Sm"; }
+        is(Gc::Sc) { return "Sc"; }
+        is(Gc::Sk) { return "Sk"; }
+        is(Gc::So) { return "So"; }
+        is(Gc::Zs) { return "Zs"; }
+        is(Gc::Zl) { return "Zl"; }
+        is(Gc::Zp) { return "Zp"; }
+        is(Gc::Cc) { return "Cc"; }
+        is(Gc::Cf) { return "Cf"; }
+        is(Gc::Cs) { return "Cs"; }
+        is(Gc::Co) { return "Co"; }
+        is(Gc::Cn) { return "Cn"; }
+    };
+};
+
+fun normalize_prop_name(name: str): str = {
+    var raw: vec[u8] = .str_bytes(name);
+    var n: int = .len(raw);
+    var[mut] out: vec[u8] = {};
+    out.reserve(n);
+    var[mut] i: int = 0;
+    while (i < n) {
+        var b: int = .widen(raw[i]);
+        if (b >= 65 and b <= 90) {
+            out.push(scalar::to_u8(b + 32));
+        } else if (b != 95 and b != 45 and b != 32) {
+            out.push(raw[i]);
+        };
+        i = i + 1;
+    };
+    return .str_from_bytes(out);
+};
+
+fun[exp] gc_from_name(name: str): opt[Gc] = {
+    var k: str = normalize_prop_name(name);
+    if (k == "lu" or k == "uppercaseletter") { return Gc::Lu; };
+    if (k == "ll" or k == "lowercaseletter") { return Gc::Ll; };
+    if (k == "lt" or k == "titlecaseletter") { return Gc::Lt; };
+    if (k == "lm" or k == "modifierletter") { return Gc::Lm; };
+    if (k == "lo" or k == "otherletter") { return Gc::Lo; };
+    if (k == "mn" or k == "nonspacingmark") { return Gc::Mn; };
+    if (k == "mc" or k == "spacingmark") { return Gc::Mc; };
+    if (k == "me" or k == "enclosingmark") { return Gc::Me; };
+    if (k == "nd" or k == "decimalnumber" or k == "digit") { return Gc::Nd; };
+    if (k == "nl" or k == "letternumber") { return Gc::Nl; };
+    if (k == "no" or k == "othernumber") { return Gc::No; };
+    if (k == "pc" or k == "connectorpunctuation") { return Gc::Pc; };
+    if (k == "pd" or k == "dashpunctuation") { return Gc::Pd; };
+    if (k == "ps" or k == "openpunctuation") { return Gc::Ps; };
+    if (k == "pe" or k == "closepunctuation") { return Gc::Pe; };
+    if (k == "pi" or k == "initialpunctuation") { return Gc::Pi; };
+    if (k == "pf" or k == "finalpunctuation") { return Gc::Pf; };
+    if (k == "po" or k == "otherpunctuation") { return Gc::Po; };
+    if (k == "sm" or k == "mathsymbol") { return Gc::Sm; };
+    if (k == "sc" or k == "currencysymbol") { return Gc::Sc; };
+    if (k == "sk" or k == "modifiersymbol") { return Gc::Sk; };
+    if (k == "so" or k == "othersymbol") { return Gc::So; };
+    if (k == "zs" or k == "spaceseparator") { return Gc::Zs; };
+    if (k == "zl" or k == "lineseparator") { return Gc::Zl; };
+    if (k == "zp" or k == "paragraphseparator") { return Gc::Zp; };
+    if (k == "cc" or k == "control" or k == "cntrl") { return Gc::Cc; };
+    if (k == "cf" or k == "format") { return Gc::Cf; };
+    if (k == "cs" or k == "surrogate") { return Gc::Cs; };
+    if (k == "co" or k == "privateuse") { return Gc::Co; };
+    if (k == "cn" or k == "unassigned") { return Gc::Cn; };
+    return nil;
+};
+
+fun[exp] combining_class(cp: u32): u8 = {
+    if (cp < 128) { return 0; };
+    var packed: int = tables::props_packed(cp);
+    var ci: int = .bit_and(.ushr(packed, 5), 63);
+    return tables::props_ccc_from_idx(ci);
+};
+
+fun prop_flag(cp: u32, bit: int): bol = {
+    var packed: int = tables::props_packed(cp);
+    return .bit_and(.ushr(packed, 11), bit) != 0;
+};
+
+fun[exp] is_white_space(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) { return c == 32 or (c >= 9 and c <= 13); };
+    return prop_flag(cp, 1);
+};
+
+fun[exp] is_horizontal_space(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) { return c == 32 or c == 9; };
+    return .bit_and(tables::props_packed(cp), 31) == 22;
+};
+
+fun[exp] is_alphabetic(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) { return (c >= 65 and c <= 90) or (c >= 97 and c <= 122); };
+    return prop_flag(cp, 2);
+};
+
+fun[exp] is_cased(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) { return (c >= 65 and c <= 90) or (c >= 97 and c <= 122); };
+    return prop_flag(cp, 4);
+};
+
+fun[exp] is_uppercase(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) { return c >= 65 and c <= 90; };
+    return prop_flag(cp, 8);
+};
+
+fun[exp] is_lowercase(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) { return c >= 97 and c <= 122; };
+    return prop_flag(cp, 16);
+};
+
+fun[exp] is_titlecase(cp: u32): bol = {
+    if (cp < 128) { return false; };
+    return .bit_and(tables::props_packed(cp), 31) == 2;
+};
+
+fun[exp] is_default_ignorable(cp: u32): bol = {
+    if (cp < 128) { return false; };
+    return prop_flag(cp, 32);
+};
+
+fun[exp] is_xid_start(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) { return (c >= 65 and c <= 90) or (c >= 97 and c <= 122); };
+    return prop_flag(cp, 64);
+};
+
+fun[exp] is_xid_continue(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) {
+        return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 95;
+    };
+    return prop_flag(cp, 128);
+};
+
+fun[exp] is_id_start(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) { return (c >= 65 and c <= 90) or (c >= 97 and c <= 122); };
+    return prop_flag(cp, 256);
+};
+
+fun[exp] is_id_continue(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) {
+        return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 95;
+    };
+    return prop_flag(cp, 512);
+};
+
+fun[exp] is_case_ignorable(cp: u32): bol = {
+    return prop_flag(cp, 1024);
+};
+
+fun[exp] is_soft_dotted(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) { return c == 105 or c == 106; };
+    return prop_flag(cp, 2048);
+};
+
+fun[exp] is_pattern_white_space(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) { return c == 32 or (c >= 9 and c <= 13); };
+    return prop_flag(cp, 4096);
+};
+
+fun[exp] is_pattern_syntax(cp: u32): bol = {
+    return prop_flag(cp, 8192);
+};
+
+fun[exp] is_hex_digit(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) {
+        return (c >= 48 and c <= 57) or (c >= 65 and c <= 70) or (c >= 97 and c <= 102);
+    };
+    return prop_flag(cp, 16384);
+};
+
+fun[exp] is_mark(cp: u32): bol = {
+    if (cp < 128) { return false; };
+    var g: int = .bit_and(tables::props_packed(cp), 31);
+    return g >= 5 and g <= 7;
+};
+
+fun[exp] is_mark_nonspacing_or_enclosing(cp: u32): bol = {
+    if (cp < 128) { return false; };
+    var g: int = .bit_and(tables::props_packed(cp), 31);
+    return g == 5 or g == 7;
+};
+
+fun[exp] is_mark_spacing_combining(cp: u32): bol = {
+    if (cp < 128) { return false; };
+    return .bit_and(tables::props_packed(cp), 31) == 6;
+};
+
+fun[exp] is_punctuation(cp: u32): bol = {
+    var g: int = .bit_and(tables::props_packed(cp), 31);
+    return g >= 11 and g <= 17;
+};
+
+fun[exp] is_control(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    return c <= 31 or (c >= 127 and c <= 159);
+};
+
+fun[exp] is_c0_or_c1(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    return c <= 31 or (c >= 127 and c <= 159);
+};
+
+fun[exp] is_word_char(cp: u32): bol = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) {
+        return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 95;
+    };
+    var packed: int = tables::props_packed(cp);
+    if (.bit_and(.ushr(packed, 11), 2) != 0) { return true; };
+    var g: int = .bit_and(packed, 31);
+    return (g >= 5 and g <= 8) or g == 11;
+};
+
+fun[exp] decimal_value(cp: u32): opt[u8] = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) {
+        if (c >= 48 and c <= 57) { return scalar::to_u8(c - 48); };
+        return nil;
+    };
+    var d: int = tables::props_decimal_lookup(cp);
+    if (d < 0) { return nil; };
+    return scalar::to_u8(d);
+};
+
+fun[exp] digit_value(cp: u32): opt[u8] = {
+    var c: int = scalar::from_u32(cp);
+    if (c < 128) {
+        if (c >= 48 and c <= 57) { return scalar::to_u8(c - 48); };
+        return nil;
+    };
+    var d: int = tables::props_digit_lookup(cp);
+    if (d < 0) { return nil; };
+    return scalar::to_u8(d);
+};
