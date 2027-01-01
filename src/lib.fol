@@ -16,7 +16,7 @@ use[exp] norm: loc = {"norm"};
 use[exp] bidi: loc = {"bidi"};
 use[exp] linebreak: loc = {"linebreak"};
 
-con[exp] VERSION: str = "0.1.0";
+con[exp] VERSION: str = "0.1.1";
 con[exp] UNICODE_VERSION: str = "16.0.0";
 con[exp] MAX_SCALAR: u32 = scalar::MAX_SCALAR;
 con[exp] REPLACEMENT_CHAR: u32 = scalar::REPLACEMENT_CHAR;

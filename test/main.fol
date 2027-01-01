@@ -12,7 +12,7 @@ pro[] expect_true(label: str, ok: bol): int = {
 
 pro[] main(): int = {
     var[mut] bad: int = 0;
-    bad = bad + expect_true("libunic version", libunic::VERSION == "0.1.0");
+    bad = bad + expect_true("libunic version", libunic::VERSION == "0.1.1");
     bad = bad + expect_true("unicode version", libunic::UNICODE_VERSION == "16.0.0");
     bad = bad + run_utf();
     bad = bad + run_props_script();

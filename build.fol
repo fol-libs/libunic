@@ -3,7 +3,7 @@ pro[] build(): non = {
     build.require_fol({ minimum = "0.11.1" });
     build.meta({
         name = "libunic",
-        version = "0.1.0",
+        version = "0.1.1",
         kind = "lib",
         description = "Pure-FOL Unicode foundation (UTF codecs, width, graphemes, scripts, BiDi, line-break, normalization, case folding)",
         license = "MIT",
