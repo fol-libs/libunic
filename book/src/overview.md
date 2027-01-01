@@ -1,6 +1,6 @@
 # Overview & Architecture
 
-`libunic` is a pure-FOL (`fol 0.8.1`, `fol_model = "memo"`, zero external dependencies beyond bundled `std`) **Unicode 16.0.0** foundation library designed as the single Unicode source of truth across the `fol-libs` ecosystem.
+`libunic` is a pure-FOL (`fol` 0.11.1 or newer, `fol_model = "memo"`, zero external dependencies beyond bundled `std`) **Unicode 16.0.0** foundation library designed as the single Unicode source of truth across the `fol-libs` ecosystem.
 
 ## Module Architecture
 

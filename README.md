@@ -1,6 +1,6 @@
 # libunic
 
-Pure-FOL **Unicode 16.0.0** foundation library (`fol 0.8.1`, `fol_model = "memo"`, zero external dependencies beyond bundled `std`).
+Pure-FOL **Unicode 16.0.0** foundation library (`fol` 0.11.1 or newer, `fol_model = "memo"`, zero external dependencies beyond bundled `std`).
 
 `libunic` provides strict UTF-8/16/32 codecs (with LSP 3.17 offset mapping), UAX #44 properties & unified `\p{...}` lookup, all 168 Unicode 16.0.0 scripts + `Script_Extensions` (171 `SCRIPT_*` constants), full/simple case folding & locale-aware `SpecialCasing`, UAX #29 grapheme/word/sentence segmentation, UAX #11 + UTS #51 terminal display width, semantic terminal categories, UAX #15 normalization + D4 `stream_safe`, full multi-paragraph UAX #9 BiDi with L1 `reorder_line`, and lazy UAX #14 line breaking.
 
